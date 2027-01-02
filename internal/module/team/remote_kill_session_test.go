@@ -343,3 +343,15 @@ func TestRemoteKillSession_AnUnknownPresenceKeepsItUntilTheRetry(t *testing.T) {
 		t.Fatal("the retry left the session")
 	}
 }
+
+// The same conversation is resumed (in that very shell, say) while tmux is being read.
+func TestRemoteKillSession_AResumeDuringTheTmuxReadKeepsIt(t *testing.T) {
+	f, _ := spawnedRemote(t)
+	f.m.tmux = &afterRead{f.tmux, func() {
+		f.origins.mu.Lock()
+		f.origins.dead = nil // live again
+		f.origins.mu.Unlock()
+	}}
+	f.killSpawned("killed")
+	f.wantNoTmuxKill()
+}

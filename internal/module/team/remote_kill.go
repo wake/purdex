@@ -113,7 +113,7 @@ func (m *Module) signalKill(mk string) (status int, code, detail string) {
 const (
 	killEndPoll  = 100 * time.Millisecond
 	killEndPolls = 50 // 5 s: inside the lead host's InterDaemonTimeout, and its retry covers a slower end
-	// killSessionGiveUp is how long after the member's end its session may still be closed. A "retry" answer holds every later
+	// killSessionGiveUp is how long after its row became killed or gone a member's session may still be closed. A "retry" answer holds every later
 	// command of the lead host to this host, and a late copy of the command could meet a shell in use again: past it (the lead
 	// host tries some 30 s, 90 s and 210 s after the kill) the session is left and logged.
 	killSessionGiveUp = 3 * time.Minute
@@ -131,7 +131,7 @@ func (m *Module) closeSpawnedSession(mk string, allowed func() bool) (status int
 		return 0, "", ""
 	}
 	if m.now()-row.UpdatedAt >= killSessionGiveUp.Milliseconds() {
-		m.logf("[team] kill of %s: its tmux session is left if it is still there: too long since the member ended", row.MemberSessionID)
+		m.logf("[team] kill of %s: its tmux session is left if it is still there: too long since the kill", row.MemberSessionID)
 		return 0, "", ""
 	}
 	return m.closeEndedSession(row, allowed)
@@ -161,13 +161,6 @@ func (m *Module) closeEndedSession(row remoteMemberRow, allowed func() bool) (st
 		}
 		m.spawnSleep(m.stopCtx, killEndPoll)
 	}
-	switch m.origins.SessionPresence(row.MemberSessionID) {
-	case peersmod.PresenceGone:
-	case peersmod.PresenceLive:
-		return leave("its conversation runs in another process")
-	default:
-		return http.StatusServiceUnavailable, team.ErrNotReady, "the member's session could not be confirmed gone; retry"
-	}
 	op, found, err := m.store.GetSpawnOp(row.MK)
 	if err != nil {
 		return http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log"
@@ -178,19 +171,28 @@ func (m *Module) closeEndedSession(row remoteMemberRow, allowed func() bool) (st
 	if m.tmux == nil {
 		return http.StatusServiceUnavailable, team.ErrNotReady, "daemon has no tmux"
 	}
-	withdrawn := false
+	keep := "" // why the session stays, found after the tmux read and right before the kill
 	// gone: the process is known to have ended, so a session tmux no longer has is done, not an error.
 	mr := memberRow{SpawnOp: op.ID, TmuxID: op.TmuxID, TmuxInstance: op.TmuxInstance, State: team.MemberGone}
 	status, code, detail = m.killMemberWith(mr, func() (bool, error) {
-		if withdrawn = !allowed(); withdrawn {
+		switch m.origins.SessionPresence(row.MemberSessionID) {
+		case peersmod.PresenceGone:
+		case peersmod.PresenceLive:
+			keep = "its conversation runs in another process"
+			return false, nil
+		default:
+			return false, errors.New("the member's session could not be confirmed gone")
+		}
+		if !allowed() {
+			keep = "the lead host's consent was withdrawn"
 			return false, nil
 		}
 		// Bounded, unlike the local kill (#4526): this row is killed or gone for good, so a late kill ends nothing it should not.
 		return m.tmux.KillSessionIfTaggedBounded(mr.TmuxID, mr.TmuxInstance, spawnTagOption, mr.SpawnOp)
 	})
 	switch {
-	case withdrawn:
-		return leave("the lead host's consent was withdrawn")
+	case keep != "":
+		return leave(keep)
 	case status == http.StatusConflict: // taken over: for the lead host the member IS killed, so this is no refusal
 		return leave(detail)
 	}
