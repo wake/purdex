@@ -480,7 +480,8 @@ test('a queued command that stands twice says its piece once', async ($, on) => 
 })
 
 // What stands in backticks is read as words: a piece of a value could pass for a name. In $'…' a quote is read as closing one that it does not.
-for (const typed of ["export T=`printf %s 'fakepiece='` && make lint", 'T=`x fakepiece=1` make lint', "false && export T=1 && A=$'a\\''\nB=\\' make lint"]) {
+for (const typed of ["export T=`printf %s 'fakepiece='` && make lint", 'T=`x fakepiece=1` make lint', "false && export T=1 && A=$'a\\''\nB=\\' make lint",
+  "false && export T=1 && A=$\\\n'a\\''\nB=\\' make lint"]) {
   test(`a call whose quoting is not surely read names nothing: ${JSON.stringify(typed)}`, async ($, on) => {
     const r = rig(on, entryAnswer({ 'make lint': QUEUED_LINT, 'go test ./x': GO_PKG }), () => BASH_OK, ENTRY_ON)
     expect(noteOf(await bash($, typed))).toEqual([])
