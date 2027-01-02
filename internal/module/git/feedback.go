@@ -45,6 +45,9 @@ func (m *Module) feedback(ctx context.Context, cwd string) (*Feedback, error) {
 	if err != nil {
 		return nil, err
 	}
+	if ri.provider != "github" { // before anything is asked of the server, detached or not
+		return nil, errRemoteUnsupported
+	}
 	if ri.branch == "" {
 		return emptyFeedback(), nil
 	}

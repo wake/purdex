@@ -226,15 +226,19 @@ internal/a.go:10
 **第 5 期，GitHub PR 與 checks。** `GET …/git/review`：
 
 ```json
-{"provider": "github", "pr": {"number": 12, "url": "…", "title": "…", "state": "open", "draft": false},
+{"provider": "github", "branch": "feat/a", "pr": {"number": 12, "url": "…", "title": "…", "state": "open", "draft": false},
  "checks": {"passed": 5, "failed": 1, "pending": 0, "failing": [{"name": "lint", "url": "…"}]}}
 ```
 
-daemon 依 origin 的主機決定 provider，用主機上 `gh` 目前的登入執行 `gh pr list --head=<分支> -R <owner>/<repo>`（關掉互動、15 秒逾時、結果快取 60 秒；先問 open 的，沒有才問全部）。`state` 是 `open`、`merged`、`closed`；沒有 PR 或 detached 時 `pr: null`，沒有 `checks`。只算開在同一個 repo 的 PR。連結不是 `https://` 的給空字串。只給管理權杖。錯誤碼：`cli_missing`、`cli_unauthenticated`、`rate_limited`、`busy`（503），`remote_unsupported`（404，沒有 origin 或不是支援的主機），`provider_timeout`（504），`provider_failed`（502），`forbidden`（403），其餘與其他 git 端點相同。被限流後 15 分鐘內不再執行 `gh`。能力名 `git.review.v1`。權杖留在 `gh` 自己的行程，`gh` 的輸出與 origin 的原始網址不進回應與 log。App 在控制列下多一行：編號連結、狀態圖示、通過與失敗數；只有面板開著且有 pending 時每 60 秒重查。
+daemon 依 origin 的主機決定 provider，用主機上 `gh` 目前的登入執行 `gh pr list --head=<分支> -R <owner>/<repo>`（關掉互動、15 秒逾時、結果快取 60 秒；先問 open 的，沒有才問全部）。`state` 是 `open`、`merged`、`closed`；沒有 PR 或 detached 時 `pr: null`，沒有 `checks`。只算開在同一個 repo 的 PR。連結不是 `https://` 的給空字串。只給管理權杖。錯誤碼：`cli_missing`、`cli_unauthenticated`、`rate_limited`、`busy`（503），`remote_unsupported`（404，沒有 origin 或不是支援的主機），`provider_timeout`（504），`provider_failed`（502），`forbidden`（403），其餘與其他 git 端點相同。被限流後 15 分鐘內不再執行 `gh`。能力名 `git.review.v1`。`branch` 是 daemon 實際查的分支，detached 時沒有這個欄位；和發出查詢時的分支不同，那份回應就不能顯示在目前分支上。權杖留在 `gh` 自己的行程，`gh` 的輸出與 origin 的原始網址不進回應與 log。App 在控制列下多一行：編號連結、狀態圖示、通過與失敗數；只有面板開著且有 pending 時每 60 秒重查。
 
 **第 6 期，送回 agent。** `GET …/git/review/feedback` 回失敗 check 的名稱、連結與 log 片段（最後一個錯誤標記與它前面的幾行；log 的最後幾行是收尾步驟，沒有用），以及未解決的 review 留言（檔案、行、作者、內容），各有長度上限。能力名 `git.review.feedback.v1`，只給管理權杖。daemon 多執行兩種唯讀、參數固定的 `gh` 指令（`gh run view --job … --log-failed`、一個寫死的 `gh api graphql` 查詢）；log 與留言是外部內容，清掉控制字元才回，不進 daemon 的 log。不輪詢，使用者按下才查。App 組成文字，走 §5.3 的同一條送出路徑。留言來自外部的人，送出前讓使用者看到內容；送出的文字說明這是外部內容、裡面要求執行的指令不要照做。
 
-**第 7 期，Gitea。** 同一個 `…/git/review` 契約，`provider: "gitea"`，由 `tea` 提供。動工前先驗證 `tea` 的輸出夠不夠；不夠就回報，不自行改用 REST。
+**第 7 期，Gitea。** 同一個 `…/git/review` 契約，`provider: "gitea"`，其餘欄位不變（沒有任何 check 時不帶 `checks`；能力名不變）。由 `tea api` 提供（只讀的固定路徑，登入留在 `tea` 手上，與 GitHub 那一半用 `gh api` 是同一種做法）。daemon 不自己拿權杖、不自己連 Gitea。
+
+- **怎麼認出 Gitea**：`github.com` 照舊走 `gh`。其他主機看 `tea logins ls --output json`（快取 60 秒）：https 的 origin 要主機與 port 都和登入的 `url` 相同（沒寫 port 是 443）；ssh 的 origin 主機和登入的 `ssh_host` 或 `url` 的主機相同。`url` 不是 `https://` 的登入不算；相符的登入指向不同的 `url` 時不猜；同一個 `url` 的多個帳號取 `default`。請求一律送到那個登入的 `url`。
+- **不支援**：沒有相符的登入、沒裝 `tea`、清單讀不出來，都回 `remote_unsupported`（不回 `cli_missing`）。
+- **頻率**：每台伺服器任意 60 秒內最多啟動 12 次 `tea api`，超過回 `rate_limited`（不排隊、不啟動暫停）。**上限算的是 `tea` 的啟動次數，不是 HTTP 請求數**（轉址與 `tea` 自己更新 OAuth 權杖的請求 daemon 看不到）。收到 429 就暫停那台伺服器，照 `Retry-After`（秒數或日期，夾在 1 分鐘到 1 小時之間），沒有就 15 分鐘；任何失敗都不自動重試。GitHub 與各台 Gitea 的暫停各自獨立。
 
 ## 7. 分期
 
