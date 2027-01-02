@@ -95,7 +95,9 @@ func TestSanitizePrompt(t *testing.T) {
 		{" \n\t \n", "", "empty_text"},
 		{"/clear", "", "needs_terminal"},
 		{"!ls", "", "needs_terminal"},
-		{"\n  /model", "  /model", ""}, // only the very first character counts, after the trim of blank lines
+		{"\n  /model", "", "needs_terminal"}, // white space before the slash does not make it a message
+		{"\u3000/model", "", "needs_terminal"},
+		{"\u200d/model", "", "needs_terminal"},
 		{"say /hi", "say /hi", ""},
 		{"/private/tmp/a.zip", "/private/tmp/a.zip", ""},
 		{"/private/tmp/a.zip 看這個", "/private/tmp/a.zip 看這個", ""},
@@ -115,7 +117,7 @@ func TestSanitizePrompt(t *testing.T) {
 		{"/", "", "needs_terminal"},
 		{"/ 文字", "", "needs_terminal"},
 		{"\n\n/cmd", "", "needs_terminal"},
-		{"  /cmd", "  /cmd", ""},
+		{"  /cmd", "", "needs_terminal"},
 		{"\xff\xfe", "", "bad_text"},
 	} {
 		got, code := sanitizePrompt(c.in)
