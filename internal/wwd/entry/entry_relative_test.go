@@ -1,10 +1,12 @@
 package entry
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // A relative path among the task's own words is relative to the task's directory: the same words typed below it name another place. `./...`
@@ -76,4 +78,41 @@ args = "none"
 		assert.Equal(t, ActionRewrite, Match(c.dir, c.argv).Action, name+", in the task's directory")
 		assert.Equal(t, c.fromBelow, Match(c.below, c.argv).Action, name+", below it")
 	}
+}
+
+// Below a linked directory `..` is two places: the one the path spells, and the one the system goes to (a tool that asks where it is gets
+// the second). No command typed there is a task, and none of its paths is read as the other place (#4698).
+func TestMatch_ADirectoryReachedThroughALinkMatchesNoTask(t *testing.T) {
+	root := repo(t, "deny")
+	for _, d := range []string{"x", "deep/x", "deep/child/sub", "spa/deep/child"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, d), 0o755))
+	}
+	for _, f := range []string{"spa/a.test.ts", "spa/deep/a.test.ts"} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, f), []byte("x"), 0o644))
+	}
+	require.NoError(t, os.Symlink(filepath.Join("deep", "child"), filepath.Join(root, "alias")))
+	require.NoError(t, os.Symlink(filepath.Join("deep", "child"), filepath.Join(root, "spa", "alias")))
+	for name, c := range map[string]struct {
+		cwd  string
+		argv []string
+	}{
+		"a package":                 {"alias", []string{"go", "test", "../x"}},
+		"a package, below the link": {"alias/sub", []string{"go", "test", "../../x"}},
+		"a file":                    {"spa/alias", []string{"pnpm", "vitest", "run", "../a.test.ts"}},
+		"no path at all":            {"alias", []string{"make", "lint"}},
+	} {
+		r := Match(filepath.Join(root, c.cwd), c.argv)
+		assert.Equal(t, ActionDeny, r.Action, name)
+		assert.Empty(t, r.Task, name)
+	}
+	// the same place by its own name is a directory like any other
+	r := Match(filepath.Join(root, "deep", "child"), []string{"go", "test", "../x"})
+	assert.Equal(t, ActionRewrite, r.Action)
+	assert.Equal(t, []string{"./deep/x"}, r.Args)
+	// a link above the repository changes nothing inside it
+	outer := filepath.Join(t.TempDir(), "elsewhere")
+	require.NoError(t, os.Symlink(filepath.Dir(root), outer))
+	r = Match(filepath.Join(outer, filepath.Base(root), "deep", "child"), []string{"go", "test", "../x"})
+	assert.Equal(t, ActionRewrite, r.Action)
+	assert.Equal(t, []string{"./deep/x"}, r.Args)
 }

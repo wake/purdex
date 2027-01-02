@@ -67,7 +67,8 @@ func matchTask(root, cwd string, cmd []string, t *manifest.Task) ([]string, bool
 	}
 	rest := cmd[i:]
 	taskDir := filepath.Join(root, filepath.FromSlash(t.Cwd))
-	if !within(taskDir, cwd) || !noLinks(root, taskDir) {
+	// below a link `..` is another place for the system than for the path as spelled: nothing typed there is a task (#4698)
+	if !within(taskDir, cwd) || !noLinks(root, taskDir) || !noLinks(root, cwd) {
 		return nil, false
 	}
 	// cmd[:i] are the words the command shares with the task: a relative path among them is the task's only where the task runs (#4697)
