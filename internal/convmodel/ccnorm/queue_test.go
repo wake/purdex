@@ -55,10 +55,10 @@ func TestQueue_UnmatchedRemoveCounted(t *testing.T) {
 	}
 }
 
-func TestQueue_PopAllClears(t *testing.T) {
+func TestQueue_PopAllTakesTheMessageItNames(t *testing.T) {
 	n := norm(t, qin(1, "enqueue", "a"), qin(2, "enqueue", "b"), qin(3, "popAll", "b"))
-	if q := queuedOf(n); len(q) != 0 {
-		t.Fatalf("queued = %+v", q)
+	if got := texts(queuedOf(n)); !reflect.DeepEqual(got, []string{"user:a"}) {
+		t.Fatalf("queued = %v", got)
 	}
 }
 
