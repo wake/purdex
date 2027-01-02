@@ -52,7 +52,7 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns, capabil
   const key = changesKey(paneKey, binding)
   useChangesRefresh({ key, hostId, sessionId, visible, running: status === 'running', stepsDone: stepsDone(turns) })
   const state = useChanges(key)
-  useGitReview({ key, hostId, sessionId, visible, status: state?.status })
+  const askReviewAgain = useGitReview({ key, hostId, sessionId, visible, status: state?.status })
   const [listOpen, setListOpen] = useState(false)
   const scope = state?.scope ?? 'uncommitted'
   const shown = state?.status
@@ -99,7 +99,7 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns, capabil
           <div className="flex shrink-0 overflow-hidden rounded border border-border-subtle">{seg('uncommitted', t('changes.uncommitted'))}{seg('base', state.base)}</div>
         )}
         <SendReviewButton paneKey={paneKey} hostId={hostId} sessionId={sessionId} capabilities={capabilities} count={waiting} sending={send.sending} onSend={startSend} />
-        <button type="button" aria-label={t('changes.refresh')} aria-busy={busy} onClick={() => refreshChanges(key, hostId, sessionId)}
+        <button type="button" aria-label={t('changes.refresh')} aria-busy={busy} onClick={() => { askReviewAgain(); refreshChanges(key, hostId, sessionId) }}
           className="flex shrink-0 cursor-pointer text-text-muted hover:text-text-primary">
           <ArrowsClockwise size={14} className={busy ? 'animate-spin' : undefined} />
         </button>

@@ -232,6 +232,8 @@ internal/a.go:10
 
 daemon 依 origin 的主機決定 provider，用主機上 `gh` 目前的登入執行 `gh pr list --head=<分支> -R <owner>/<repo>`（關掉互動、15 秒逾時、結果快取 60 秒；先問 open 的，沒有才問全部）。`state` 是 `open`、`merged`、`closed`；沒有 PR 或 detached 時 `pr: null`，沒有 `checks`。只算開在同一個 repo 的 PR。連結不是 `https://` 的給空字串。只給管理權杖。錯誤碼：`cli_missing`、`cli_unauthenticated`、`rate_limited`、`busy`（503），`remote_unsupported`（404，沒有 origin 或不是支援的主機），`provider_timeout`（504），`provider_failed`（502），`forbidden`（403），其餘與其他 git 端點相同。被限流後 15 分鐘內不再執行 `gh`。能力名 `git.review.v1`。`branch` 是 daemon 實際查的分支，detached 時沒有這個欄位；和發出查詢時的分支不同，那份回應就不能顯示在目前分支上。權杖留在 `gh` 自己的行程，`gh` 的輸出與 origin 的原始網址不進回應與 log。App 在控制列下多一行：編號連結、狀態圖示、通過與失敗數；只有面板開著且有 pending 時每 60 秒重查。
 
+App 對 `gitea` 查得比較少：檔案清單更新與 pending 都不重查，只在面板開啟或分頁回到前面、換分支、按重新整理後查。回應的 `branch` 和發出查詢時的分支不同，就丟掉那份回應，每份新的檔案清單最多補查一次，直到拿到目前分支的。
+
 **第 6 期，送回 agent。** `GET …/git/review/feedback` 回失敗 check 的名稱、連結與 log 片段（最後一個錯誤標記與它前面的幾行；log 的最後幾行是收尾步驟，沒有用），以及未解決的 review 留言（檔案、行、作者、內容），各有長度上限。能力名 `git.review.feedback.v1`，只給管理權杖。daemon 多執行兩種唯讀、參數固定的 `gh` 指令（`gh run view --job … --log-failed`、一個寫死的 `gh api graphql` 查詢）；log 與留言是外部內容，清掉控制字元才回，不進 daemon 的 log。不輪詢，使用者按下才查。App 組成文字，走 §5.3 的同一條送出路徑。留言來自外部的人，送出前讓使用者看到內容；送出的文字說明這是外部內容、裡面要求執行的指令不要照做。
 
 **第 7 期，Gitea。** 同一個 `…/git/review` 契約，`provider: "gitea"`，其餘欄位不變（沒有任何 check 時不帶 `checks`；能力名不變）。由 `tea api` 提供（只讀的固定路徑，登入留在 `tea` 手上，與 GitHub 那一半用 `gh api` 是同一種做法）。daemon 不自己拿權杖、不自己連 Gitea。

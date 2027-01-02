@@ -22,6 +22,8 @@ export interface ReviewState {
   /** The last request's error code ('offline' for a network failure); the old `review` stays. */
   error?: string
   loading: boolean
+  /** The last answer named another branch (HEAD moved in between) and was dropped: ask again, until one for this place comes. */
+  again?: boolean
   /** Not touched by a refresh of the same place: it is content the user has yet to confirm. */
   feedback?: FeedbackState
 }
@@ -33,6 +35,9 @@ const inflight = new Map<string, AbortController>()
 /** The same for the feedback request. */
 const feedbackInflight = new Map<string, AbortController>()
 
+/** The provider last seen for a host's repo root, whatever branch, pane or later failure: it decides how often to ask. */
+const providers = new Map<string, string>()
+
 function put(key: string, s: ReviewState): void {
   states.set(key, s)
   listeners.get(key)?.forEach((fn) => fn())
@@ -41,6 +46,7 @@ function put(key: string, s: ReviewState): void {
 /** The place of a status: what `ReviewState.at` holds. */
 export const reviewPlace = (s: { root: string; branch: string }): string => `${s.root}\0${s.branch}`
 
+export const knownProvider = (hostId: string, root: string): string | undefined => providers.get(`${hostId}\0${root}`)
 export const readReview = (key: string): ReviewState | undefined => states.get(key)
 export const reviewBusy = (key: string): boolean => inflight.has(key)
 
@@ -57,8 +63,15 @@ export function refreshReview(key: string, hostId: string, sessionId: string, at
     (review) => {
       if (inflight.get(key) !== ac) return
       inflight.delete(key)
+      const root = at.split('\0')[0]
+      providers.set(`${hostId}\0${root}`, review.provider)
       const cur = states.get(key)
-      put(key, { ...(cur?.at === at ? cur : {}), at, review, error: undefined, loading: false })
+      const kept = cur?.at === at ? cur : undefined
+      if (review.branch && reviewPlace({ root, branch: review.branch }) !== at) {
+        put(key, { ...kept, at, loading: false, again: true })
+        return
+      }
+      put(key, { ...kept, at, review, error: undefined, loading: false, again: undefined })
     },
     (e: unknown) => {
       if (inflight.get(key) !== ac) return
@@ -132,7 +145,7 @@ function forgetWhere(match: (key: string) => boolean): void {
 /** Every conversation of the pane except `keep` (the one it shows now). */
 export const forgetReviewOfPane = (paneId: string, keep?: string): void => forgetWhere((k) => k.startsWith(`${paneId}\0`) && k !== keep)
 
-export const clearAllReviews = (): void => forgetWhere(() => true)
+export const clearAllReviews = (): void => { providers.clear(); forgetWhere(() => true) }
 
 function subscribe(key: string, fn: () => void): () => void {
   let set = listeners.get(key)

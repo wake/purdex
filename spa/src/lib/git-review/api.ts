@@ -83,6 +83,8 @@ export interface GitReviewChecks {
 
 export interface GitReview {
   provider: string
+  /** The branch the daemon looked up, which HEAD may have left since; absent from an older daemon and when HEAD is detached. */
+  branch?: string
   /** null: the branch has no pull request (then there is no `checks`). */
   pr: GitReviewPR | null
   checks?: GitReviewChecks
