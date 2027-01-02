@@ -170,7 +170,7 @@ for t in $tasks; do
 		continue
 	fi
 	# always five words: a cancelled job has "host": "" and "exit": null, and an empty word would leave $5 unset (#4724)
-	row=$(jq -r -s 'def word: if . == null or . == "" then "-" else tostring | gsub("[[:space:][:cntrl:]*?\\[]+"; "_") end;
+	row=$(jq -r -s 'def word: if . == null or . == "" then "-" else tostring[0:40] | gsub("[[:space:][:cntrl:]*?\\[]+"; "_") end;
 		.[0] | [(.exit | word), (.host | word), (.id | word), (if .cache_hit then "cache" else "ran" end), (.duration_s // 0 | if type == "number" then floor else "-" end | word)] | join(" ")' "$work/$t.json")
 	# shellcheck disable=SC2086
 	set -- $row
