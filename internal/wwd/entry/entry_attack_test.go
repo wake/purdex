@@ -2,6 +2,7 @@ package entry
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -10,8 +11,17 @@ import (
 )
 
 // writeManifest makes a repo root (with .git when git is true) holding the manifest src.
+// gitInit makes dir a repository: the manifest is the one at the top of it.
+func gitInit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append(append([]string{"init", "-q"}, args...), dir)...)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	require.NoError(t, cmd.Run())
+}
+
 func writeManifest(t *testing.T, dir, src string) {
 	t.Helper()
+	gitInit(t, dir)
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".wwd"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".wwd", "tasks.toml"), []byte(src), 0o644))
 }
@@ -84,17 +94,15 @@ func TestMatch_AFlagWithEqualsTakesNoValueWord(t *testing.T) {
 func TestMatch_TheManifestIsTheRepositorys(t *testing.T) {
 	outer := t.TempDir()
 	writeManifest(t, outer, "[entry]\nmode = \"deny\"\n[tasks.lint]\nrun = \"make lint\"\nargs = \"none\"\n")
-	require.NoError(t, os.MkdirAll(filepath.Join(outer, ".git"), 0o755))
 	inner := filepath.Join(outer, "vendored", "project")
-	require.NoError(t, os.MkdirAll(filepath.Join(inner, ".git"), 0o755)) // another repository inside, with no manifest
+	gitInit(t, inner) // another repository inside, with no manifest
 	r := Match(inner, []string{"make", "lint"})
 	assert.Equal(t, ActionNone, r.Action)
-	assert.Contains(t, r.Reason, "no manifest")
+	assert.Contains(t, r.Reason, "has no .wwd/tasks.toml")
 	assert.False(t, r.Broken)
 
 	linked := filepath.Join(outer, "wt") // a linked worktree: .git is a file
-	require.NoError(t, os.MkdirAll(linked, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(linked, ".git"), []byte("gitdir: /x\n"), 0o644))
+	gitInit(t, linked, "--separate-git-dir", filepath.Join(t.TempDir(), "git"))
 	assert.Equal(t, ActionNone, Match(linked, []string{"make", "lint"}).Action, "its own root, no manifest in it")
 
 	plain := filepath.Join(outer, "sub") // a plain subdirectory of the repository with the manifest
@@ -130,8 +138,8 @@ func TestMatch_ALinkedTaskDirectoryIsNotMatched(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(elsewhere, "src", "a.test.ts"), []byte("x"), 0o644))
 	require.NoError(t, os.Symlink(elsewhere, filepath.Join(root, "spa")))
 	spa := filepath.Join(root, "spa")
-	assert.Equal(t, ActionDeny, Match(spa, []string{"pnpm", "vitest", "run", "src/a.test.ts"}).Action, "a task directory that is a link out of the repository")
-	assert.Equal(t, ActionDeny, Match(spa, []string{"pnpm", "vitest", "run"}).Action, "and a task that takes no files in it")
+	assert.Equal(t, ActionNone, Match(spa, []string{"pnpm", "vitest", "run", "src/a.test.ts"}).Action, "a task directory that is a link out of the repository: pdx test finds no repository there")
+	assert.Equal(t, ActionNone, Match(spa, []string{"pnpm", "vitest", "run"}).Action, "and a task that takes no files in it")
 
 	inside := t.TempDir()
 	writeManifest(t, inside, "[entry]\nmode = \"deny\"\n[tasks.spa-all]\nrun = \"pnpm vitest run\"\ncwd = \"spa\"\nargs = \"none\"\n")
@@ -205,4 +213,14 @@ func TestMatch_ABrokenManifestIsMarked(t *testing.T) {
 
 	r = Match(bad, []string{"ls"})
 	assert.False(t, r.Broken, "a command that is not a test or build one never looks")
+}
+
+// A git that does not start is not "outside a repository": the repository's rules are skipped, and the hook has to say so.
+func TestMatch_AGitThatDoesNotStartIsMarked(t *testing.T) {
+	root := repo(t, "deny")
+	t.Setenv("PATH", t.TempDir())
+	r := Match(root, []string{"go", "test", "-cover", "./x"})
+	assert.Equal(t, ActionNone, r.Action)
+	assert.True(t, r.Broken)
+	assert.Contains(t, r.Reason, "git")
 }

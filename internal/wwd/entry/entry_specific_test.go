@@ -13,6 +13,7 @@ import (
 func repoWith(t *testing.T, manifest string, files ...string) string {
 	t.Helper()
 	root := t.TempDir()
+	gitInit(t, root)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".wwd"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".wwd", "tasks.toml"), []byte(manifest), 0o644))
 	for _, f := range files {

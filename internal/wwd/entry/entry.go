@@ -8,6 +8,7 @@
 package entry
 
 import (
+	"errors"
 	"path"
 	"sort"
 	"strings"
@@ -15,9 +16,6 @@ import (
 	"github.com/wake/purdex/internal/wwd/manifest"
 	"github.com/wake/purdex/internal/wwd/wire"
 )
-
-// ManifestPath is the manifest's place in a repository.
-const ManifestPath = ".wwd/tasks.toml"
 
 // Action is what the hook does with one command.
 type Action string
@@ -69,8 +67,13 @@ func Match(cwd string, argv []string) Result {
 	}
 	root, m, err := findManifest(cwd)
 	if err != nil {
-		return Result{Action: ActionNone, Reason: err.Error(), Broken: !isNoManifest(err)}
+		return Result{Action: ActionNone, Reason: err.Error(), Broken: errors.Is(err, errBroken)}
 	}
+	return decide(root, cwd, canon, m)
+}
+
+// decide is Match once the repository's root and manifest are known.
+func decide(root, cwd string, canon []string, m *manifest.Manifest) Result {
 	names := make([]string, 0, len(m.Tasks))
 	for n := range m.Tasks {
 		names = append(names, n)
@@ -101,8 +104,7 @@ func Match(cwd string, argv []string) Result {
 			continue
 		}
 		foundLiteral, foundDepth = literal, depth
-		// a pattern that expands is not for the fast lane, even when a count limit would let the arguments in
-		queued := !m.Tasks[n].Local.Permits(len(args)) || (m.Tasks[n].Args == manifest.ArgsPackages && anyRecursive(args))
+		queued := !m.Tasks[n].Local.Permits(args)
 		found = &Result{Action: ActionRewrite, Task: n, Args: args, Queued: queued}
 		if queued {
 			found.Labels = append([]string(nil), m.Tasks[n].Labels...)
@@ -208,15 +210,6 @@ func hasWholeTree(cmd []string) bool {
 func spellsWholeTree(t *manifest.Task) bool {
 	for _, w := range t.Shape() {
 		if w.Kind == manifest.ShapeLiteral && wholeTree(w.Text) {
-			return true
-		}
-	}
-	return false
-}
-
-func anyRecursive(args []string) bool {
-	for _, a := range args {
-		if Recursive(a) {
 			return true
 		}
 	}
