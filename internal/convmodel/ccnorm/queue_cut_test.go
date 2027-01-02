@@ -55,7 +55,7 @@ func TestQueueCut_AnUnmatchedRemoveUnderTheCapDoesNotClear(t *testing.T) {
 func TestQueueCut_Cleared(t *testing.T) {
 	n := enqueued(t, maxQueueEntries+1)
 	feed(t, n, qin(60, "popAll", "x"))
-	wantCut(t, n, false, "popAll")
+	wantCut(t, n, true, "popAll proves one message left, not an empty queue")
 	n = enqueued(t, maxQueueEntries+1)
 	feed(t, n, userRow("u1", 60, "typed now"))
 	wantCut(t, n, false, "a typed prompt: the queue is empty")
