@@ -19,6 +19,8 @@ repo 的根目錄若有 `.wwd/tasks.toml`，這個 repo 的測試與建置**宣�
 
 task 的參數會依宣告檢查：檔案必須存在、套件必須是套件樣式；參數以 `-` 開頭時前面加 `--`。`--class dev|merge|release` 只能**降低**優先權，不能高過 task 自己宣告的；`--json` 把報告印成一個 JSON 物件。
 
+**快車道與 `--adhoc` 不帶像秘密的環境變數**（名稱像 `*TOKEN*`、`*_KEY`、`*PASSWORD*`，或值是帶帳密的網址、權杖格式的）；`GIT_CONFIG_COUNT`、`GIT_CONFIG_KEY_<n>`、`GIT_CONFIG_VALUE_<n>`、`GIT_CONFIG_PARAMETERS` 整組不帶。報告會列出這次沒帶的**名稱**。測試真的需要時只認**名稱**放行：這一次用 `--env NAME`（可重複；`pdx test --adhoc --env NAME -- 指令`，走快車道的 task 也可以），長期需要就列在 task 的 `env`（`env = ["NAME"]`）；git 那一組要整組列。`--env` 不收 `NAME=value`；要進佇列的 task 用 `--env` 會以結束碼 4 拒絕（佇列的工作拿不到你的值）。放行的值不遮，**可能出現在 log 與工作紀錄**。名稱與值都看不出是秘密的變數仍會帶入。Purdex mod 改寫指令時，這次呼叫裡明寫的賦值（行首 `NAME=value`、前面的 `export`）會自動補 `--env`（改寫成進佇列的 task 不補）。
+
 ## 等待
 
 - 前景等待太久時，Purdex mod 會把這次呼叫轉到背景；跑完時通常會有通知（見〈看工作〉末段，通知是盡力而為，終態以 `pdx jobs show <id>` 為準）。**不要重跑、不要自己加 `&`、`nohup`，也不要改用真實執行檔的路徑繞過**，繞過的測試不在名額管制之下，主機忙的時候會拖垮所有人。

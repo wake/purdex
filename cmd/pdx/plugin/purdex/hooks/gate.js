@@ -148,7 +148,10 @@ function scan(cmd, continuation) {
 
 // ---- reading one segment ----
 
-const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/
+const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*\+?=/ // NAME=value and NAME+=value
+const assignedName = (w) => w.slice(0, w.indexOf('=')).replace(/\+$/, '')
+// a command that begins with one of these opens or stands in something that may not run what follows
+const CONTROL = new Set(['if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'until', 'do', 'done', 'case', 'esac', 'select', 'function', 'coproc', '{', '}', '!'])
 
 const base = (p) => p.slice(p.lastIndexOf('/') + 1)
 
@@ -196,18 +199,19 @@ async function gateConfig($) {
 }
 
 // headOf reads one segment: where the command proper starts (past environment assignments and the plain wrappers env,
-// time, exec, command, nice, timeout), and its words from there without redirections. null when there is no command.
+// time, exec, command, nice, timeout), the names those assignments set, and its words from there without redirections. null when there is no command.
 function headOf(words) {
   const skip = new Set()
   words.forEach((x, k) => { if (x.redirect && BARE.test(x.text)) skip.add(k + 1) }) // a bare `>` takes the next word
   const live = (k) => !words[k].redirect && !skip.has(k)
   let k = 0
+  const assigned = []
   for (let guard = 0; guard < 8; guard++) {
     while (k < words.length && !live(k)) k++
     if (k >= words.length) return null
     const t = words[k].text
     const head = base(t)
-    if (ASSIGN.test(t)) { k++; continue }
+    if (ASSIGN.test(t)) { assigned.push(assignedName(t)); k++; continue }
     if (head === 'env' || head === 'time' || head === 'exec' || head === 'command') { k++; continue }
     if (head === 'nice') { k++; if (k < words.length && words[k].text === '-n') k += 2; continue }
     if (head === 'timeout') {
@@ -227,7 +231,7 @@ function headOf(words) {
   }
   // clean: no redirection among the words of the command, so its text from `at` to `end` is the command and nothing else (one
   // after the last word, `2>&1`, stays where it is when the command is replaced)
-  return { at: words[k].start, end: words[last].end, clean: dead < 0 || dead > last, first: words[k].text, argv: rest }
+  return { at: words[k].start, end: words[last].end, clean: dead < 0 || dead > last, first: words[k].text, argv: rest, assigned, redirected: words.some((x) => x.redirect) }
 }
 
 // readCommand splits a Bash command into the commands in it. null for what cannot be read or that goes to the
@@ -273,10 +277,21 @@ export function entryCandidates(command) {
   let cwd = ''
   let ok = true
   let cded = false // a cd has changed the directory: from here on only `&&` carries it
-  let prevEnd = -1
+  let prevEnd = 0
+  // names of the exports that surely ran in this shell: `held` through `;`, a newline and `&&`; `chained` (an export that itself
+  // follows `&&`) only while `&&` goes on. After a control word no more are counted.
+  let held = []
+  let chained = []
+  let control = false
   for (const c of cmds) {
     // between the two commands: `&&`, then at most the environment words and wrappers that headOf skips before the command word
     if (cded && !/^\s*&&(\s|$)/.test(command.slice(prevEnd, c.at))) ok = false
+    // how this command is reached from the one before: anything else than `&&`, `;` or a newline is not to be told
+    const first = prevEnd === 0
+    const gap = command.slice(prevEnd, c.at).replace(/^(?:[ \t]|\\\n)+/, '')
+    const link = gap.includes('|') ? 'unknown' : gap.startsWith('&&') || (first && gap.includes('&&')) ? 'and' : first || /^[;\n]/.test(gap) ? 'seq' : 'unknown'
+    if (link !== 'and') chained = []
+    if (link === 'unknown') held = []
     prevEnd = c.end
     if (base(c.first) === 'cd') {
       const d = c.argv[1]
@@ -284,8 +299,12 @@ export function entryCandidates(command) {
       else { cwd = d.startsWith('/') ? d : cwd ? cwd.replace(/\/$/, '') + '/' + d : d; cded = true }
       continue
     }
+    if (CONTROL.has(c.first)) control = true
+    if (c.first === 'export' && link !== 'unknown' && !control && !c.redirected) {
+      (link === 'and' ? chained : held).push(...c.argv.slice(1).filter((w) => ASSIGN.test(w)).map(assignedName))
+    }
     if (!TOOLS.has(base(c.first)) && !isGatedBin(c)) continue
-    out.push({ ...c, cwd, ok, key: JSON.stringify([cwd, c.argv]) })
+    out.push({ ...c, cwd, ok, env: [...new Set([...held, ...chained, ...c.assigned])], key: JSON.stringify([cwd, c.argv]) })
   }
   return out
 }
@@ -313,11 +332,16 @@ const adhocPlain = (text) => !/[$`*?[\]{}~!\\]/.test(text)
 
 // (an input redirection anywhere in the call, `<`, a heredoc or a here-string, keeps the call as it is: the ad-hoc job's command has no
 // standard input, and the redirection would stay on pdx)
-const pdxAdhoc = (cfg, c) => sq(cfg.bin) + ' test --adhoc -- ' + c.argv.map(word).join(' ')
+// What the call itself assigns is meant for the run, but pdx cannot tell it from what it inherited and withholds what looks like
+// a secret: each name is passed with --env. Which names look like one is pdx's rule alone, and --env for another changes nothing.
+const envFlags = (names) => names.map((n) => ' --env ' + n).join('')
 
-const pdxTest = (cfg, a) => {
+const pdxAdhoc = (cfg, c) => sq(cfg.bin) + ' test --adhoc' + envFlags(c.env) + ' -- ' + c.argv.map(word).join(' ')
+
+// a queued job never gets the caller's values (pdx refuses --env there)
+const pdxTest = (cfg, c, a) => {
   const args = Array.isArray(a.args) ? a.args : []
-  return sq(cfg.bin) + ' test ' + word(a.task) + (args.length ? (args.some((x) => x.startsWith('-')) ? ' -- ' : ' ') + args.map(word).join(' ') : '')
+  return sq(cfg.bin) + ' test' + envFlags(a.queued === true ? [] : c.env) + ' ' + word(a.task) + (args.length ? (args.some((x) => x.startsWith('-')) ? ' -- ' : ' ') + args.map(word).join(' ') : '')
 }
 
 // planEntry is what the entry makes of a call: { deny } to refuse it, or { command, background, notes } (notes only when nothing
@@ -353,7 +377,7 @@ async function planEntry($, e, cfg, wasBackground) {
   if (deny) return { deny }
   if (rewrites.length === 0) return notes.length ? { command: e.command, background: wasBackground, notes } : null
   let command = e.command
-  for (const { c, a, adhoc } of rewrites.sort((x, y) => y.c.at - x.c.at)) command = command.slice(0, c.at) + (adhoc ? pdxAdhoc(cfg, c) : pdxTest(cfg, a)) + command.slice(c.end)
+  for (const { c, a, adhoc } of rewrites.sort((x, y) => y.c.at - x.c.at)) command = command.slice(0, c.at) + (adhoc ? pdxAdhoc(cfg, c) : pdxTest(cfg, c, a)) + command.slice(c.end)
   const [before, after] = await Promise.all([verdict($, e.command, wasBackground), verdict($, command, wasBackground)])
   if (before === null || before !== after) {
     log($, 'the rewrite to pdx test would change the permission verdict (' + before + ' → ' + after + '): the call goes the old way')

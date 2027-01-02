@@ -98,8 +98,9 @@ type Task struct {
 	Interruptible bool
 	Timeout       time.Duration
 	QueueTimeout  time.Duration
-	// Env entries are "NAME" (allow from the caller's environment) or
-	// "NAME=value" (fixed value).
+	// Env entries are "NAME" (allow from the caller's environment: a worker
+	// passes nothing else, the local fast lane needs it only for what looks
+	// like a secret) or "NAME=value" (fixed value).
 	Env []string
 	DB  string
 	// DBEnv names the set of variables a per-job database is given as: DBEnvDB (DB_*, the default whenever DB is set) or DBEnvWPTests

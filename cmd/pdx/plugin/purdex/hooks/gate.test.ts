@@ -92,7 +92,7 @@ test('a match is rewritten to pdx test, and the note names it', async ($, on) =>
 test('only the matching command of a compound call is replaced, and cd tells pdx the directory', async ($, on) => {
   const r = rig(on, entryAnswer({ 'npx vitest run src/a.test.ts': REWRITE_FILE }), () => BASH_OK, ENTRY_ON)
   await bash($, 'cd spa && FOO=1 npx vitest run src/a.test.ts 2>&1 | tail -5 && echo done')
-  expect(r.ran[0].command).toBe("cd spa && FOO=1 'pdx' test spa-file src/a.test.ts 2>&1 | tail -5 && echo done")
+  expect(r.ran[0].command).toBe("cd spa && FOO=1 'pdx' test --env FOO spa-file src/a.test.ts 2>&1 | tail -5 && echo done")
   expect(entryCalls(r)[0]).toEqual(['pdx', 'entry', 'match', '--json', '--cwd', 'spa', '--', 'npx', 'vitest', 'run', 'src/a.test.ts'])
 })
 
@@ -315,7 +315,7 @@ test('adhoc: a redirection among the words of the command is advised and not rew
 test('adhoc: the words are quoted as they were typed, the environment words and a cd stay where they are', async ($, on) => {
   const r = rig(on, entryAnswer({ 'go test -run A B ./x': ADHOC }), () => BASH_OK, ENTRY_ON)
   await bash($, "cd sub && FOO=1 go test -run 'A B' ./x")
-  expect(r.ran[0].command).toBe("cd sub && FOO=1 'pdx' test --adhoc -- go test -run 'A B' ./x")
+  expect(r.ran[0].command).toBe("cd sub && FOO=1 'pdx' test --adhoc --env FOO -- go test -run 'A B' ./x")
   expect(entryCalls(r)[0].slice(4, 6)).toEqual(['--cwd', 'sub'])
 })
 
@@ -346,6 +346,83 @@ test('adhoc: a task match and an ad-hoc one in one call are both rewritten', asy
   const out = await bash($, 'go vet ./... && go test ./...')
   expect(r.ran[0].command).toBe("'pdx' test --adhoc -- go vet ./... && 'pdx' test go-pkg ./...")
   expect(out.context.join('\n')).not.toContain('[entry].mode = rewrite') // a task was part of it: the plain wording
+})
+
+// ---- the assignments written in the call reach the run (`--env NAME`, spec 3a): pdx cannot tell them from inherited ones ----
+
+const GO_PKG = { action: 'rewrite', task: 'go-pkg', args: ['./x'] }
+const ENV_CASES: [string, string, string][] = [
+  ['several on the line, each once', 'A=1 B_TOKEN=2 A=3 go test ./x', "A=1 B_TOKEN=2 A=3 'pdx' test --env A --env B_TOKEN go-pkg ./x"],
+  ['given to env', 'env X=1 go test ./x', "env X=1 'pdx' test --env X go-pkg ./x"],
+  ['exported earlier in the call', 'export A=1 B="x y" && cd sub && export C=3 && D=4 go test ./x',
+    `export A=1 B="x y" && cd sub && export C=3 && D=4 'pdx' test --env A --env B --env C --env D go-pkg ./x`],
+  ['an export without a value names nothing', 'export A && go test ./x', "export A && 'pdx' test go-pkg ./x"],
+]
+for (const [name, typed, ran] of ENV_CASES) {
+  test(`assignments, ${name}: the rewrite names them with --env`, async ($, on) => {
+    const r = rig(on, entryAnswer({ 'go test ./x': GO_PKG }), () => BASH_OK, ENTRY_ON)
+    await bash($, typed)
+    expect(r.ran[0].command).toBe(ran)
+  })
+}
+
+test('an ad-hoc rewrite names the exported variables too', async ($, on) => {
+  const r = rig(on, entryAnswer({ 'go vet ./...': ADHOC }), () => BASH_OK, ENTRY_ON)
+  await bash($, 'export A_TOKEN=1; go vet ./...')
+  expect(r.ran[0].command).toBe("export A_TOKEN=1; 'pdx' test --adhoc --env A_TOKEN -- go vet ./...")
+})
+
+test('the assignments of one command do not carry to the next', async ($, on) => {
+  const r = rig(on, entryAnswer({ 'make lint': { action: 'rewrite', task: 'lint' }, 'go test ./x': GO_PKG }), () => BASH_OK, ENTRY_ON)
+  await bash($, 'A=1 make lint && go test ./x')
+  expect(r.ran[0].command).toBe("A=1 'pdx' test --env A lint && 'pdx' test go-pkg ./x")
+})
+
+// Only an export that surely ran, in this shell, is named: otherwise --env would let through an inherited secret of the same name.
+const EXPORT_NOT_COUNTED = [
+  'false && export X=1; go test ./x',
+  'true || export X=1; go test ./x',
+  'export X=1 | go test ./x',
+  'true | export X=1; go test ./x',
+  'true |& export X=1; go test ./x',
+  'export X=1; true | cat; go test ./x',
+  'true && export X=1\ngo test ./x',
+  'export X=1 >f; go test ./x',
+  'export >f X=1; go test ./x',
+  'export X=1 2>&1 && go test ./x',
+  'if false\nthen\n  export X=1\nfi\ngo test ./x',
+  '{ export X=1; }; go test ./x',
+  // a segment of assignments alone is no command: what joins it to the export still counts
+  'A=1 || export X=1; go test ./x',
+  'A=1 && export X=1; go test ./x',
+]
+for (const typed of EXPORT_NOT_COUNTED) {
+  test(`an export that may not have reached the run is not named: ${JSON.stringify(typed)}`, async ($, on) => {
+    const r = rig(on, entryAnswer({ 'go test ./x': GO_PKG }), () => BASH_OK, ENTRY_ON)
+    await bash($, typed)
+    expect(r.ran[0].command).toBe(typed.replace('go test ./x', "'pdx' test go-pkg ./x"))
+  })
+}
+
+const NAMED: [string, string][] = [
+  ['export X=1; go test ./x', "export X=1; 'pdx' test --env X go-pkg ./x"],
+  ['export X=1\ntrue && go test ./x', "export X=1\ntrue && 'pdx' test --env X go-pkg ./x"],
+  ['cd sub && export X=1 && go test ./x', "cd sub && export X=1 && 'pdx' test --env X go-pkg ./x"],
+  ['X+=1 go test ./x', "X+=1 'pdx' test --env X go-pkg ./x"],
+  ['export X+=1; go test ./x', "export X+=1; 'pdx' test --env X go-pkg ./x"],
+]
+for (const [typed, ran] of NAMED) {
+  test(`named with --env: ${JSON.stringify(typed)}`, async ($, on) => {
+    const r = rig(on, entryAnswer({ 'go test ./x': GO_PKG }), () => BASH_OK, ENTRY_ON)
+    await bash($, typed)
+    expect(r.ran[0].command).toBe(ran)
+  })
+}
+
+test('a queued rewrite gets no --env: the caller\'s values do not reach the queue', async ($, on) => {
+  const r = rig(on, entryAnswer({ 'go test ./x': { ...GO_PKG, queued: true } }), () => BASH_OK, ENTRY_ON)
+  await bash($, 'export B=2 && A=1 go test ./x')
+  expect(r.ran[0].command).toBe("export B=2 && A=1 'pdx' test go-pkg ./x")
 })
 
 // A cd carries to the commands after it only along `&&`: after `;`, `||`, a pipe or a newline the command runs wherever the shell
