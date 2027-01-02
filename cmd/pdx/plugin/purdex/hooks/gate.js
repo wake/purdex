@@ -289,10 +289,11 @@ export function entryCandidates(command) {
     if (cded && !/^\s*&&(\s|$)/.test(command.slice(prevEnd, c.at))) ok = false
     // how this command is reached from the one before: anything else than `&&`, `;` or a newline is not to be told
     const first = prevEnd === 0
-    const gap = command.slice(prevEnd, c.at).replace(/^(?:[ \t]|\\\n)+/, '')
+    // (its quoted and escaped text left out: an operator in there joins nothing)
+    const gap = command.slice(prevEnd, c.at).replace(/'[^']*'|"(?:[^"\\]|\\.)*"|\\./gs, '').replace(/^[ \t]+/, '')
     const link = gap.includes('|') ? 'unknown' : gap.startsWith('&&') || (first && gap.includes('&&')) ? 'and' : first || /^[;\n]/.test(gap) ? 'seq' : 'unknown'
     // `&& A=1; `: a segment of assignments alone stood between, and the `&&` ended with it
-    if (link !== 'and' || /[;\n]/.test(gap.replace(/\\\n/g, '').replace(/^&&\s*/, ''))) chained = []
+    if (link !== 'and' || /[;\n]/.test(gap.replace(/^&&\s*/, ''))) chained = []
     if (link === 'unknown') held = []
     prevEnd = c.end
     if (base(c.first) === 'cd') {
