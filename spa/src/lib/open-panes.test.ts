@@ -5,13 +5,16 @@ import { useBrowserLastUrlStore } from '../stores/useBrowserLastUrlStore'
 import { MASTER_PROFILE_ID, useLocalProfilesStore } from '../stores/useLocalProfilesStore'
 import type { ParkedWorld } from '../stores/useLocalProfilesStore'
 import { usePaneFocusStore } from '../stores/usePaneFocusStore'
-import { selectSessionView, useSessionViewStore } from '../stores/useSessionViewStore'
+import { selectSessionView, useSessionViewStore, viewKey } from '../stores/useSessionViewStore'
 import { useTabStore } from '../stores/useTabStore'
 import type { Tab } from '../types/tab'
 import { dockKey, emptyDraft, readDockDraft, writeDockDraft } from './conversations/dock-memory'
+import './conversations/pane-release' // in the app it lets go of the same memories
+import { draftKey, readDraft, writeDraft } from './conversations/draft-memory'
 import { isFolded, noteDeckPane, setOpen } from './conversations/fold-memory'
 import { readScrollMemo, writeScrollMemo } from './nex/transcript-scroll-memory'
 import { watchOpenTabs } from './open-panes'
+import { STORAGE_KEYS } from './storage'
 import { __resetMasterWorldForTest } from './profile/master-world'
 import { deleteSlave, switchActiveProfile } from './profile/switch-active'
 
@@ -43,6 +46,7 @@ function fill(p: string): void {
   setOpen(`${pane}\0sess`, 'k', true)
   writeScrollMemo(pane, { scrollTop: 5, atBottom: false, view: 'deck', firstTurn: 1 })
   writeDockDraft(dockKey(pane, 'ap'), { ...emptyDraft(questions), reply: 'half' })
+  writeDraft(draftKey(pane, 'h1', 'sess'), 'typing')
   usePaneFocusStore.getState().touch(`${p}-term`, pane)
   useBrowserLastUrlStore.setState((s) => ({ byPane: { ...s.byPane, [`p-${p}-web`]: { from: 'https://a.test/', url: 'https://a.test/b' } } }))
 }
@@ -53,12 +57,13 @@ function kept(p: string) {
     fold: isFolded(`${pane}\0sess`, 'k'),
     scroll: readScrollMemo(pane) !== undefined,
     dock: readDockDraft(dockKey(pane, 'ap'), questions).reply === 'half',
+    draft: readDraft(draftKey(pane, 'h1', 'sess')) !== undefined,
     focus: `${p}-term` in usePaneFocusStore.getState().recent,
     url: `p-${p}-web` in useBrowserLastUrlStore.getState().byPane,
   }
 }
-const ALL = { view: true, fold: true, scroll: true, dock: true, focus: true, url: true }
-const NONE = { view: false, fold: false, scroll: false, dock: false, focus: false, url: false }
+const ALL = { view: true, fold: true, scroll: true, dock: true, draft: true, focus: true, url: true }
+const NONE = { view: false, fold: false, scroll: false, dock: false, draft: false, focus: false, url: false }
 const settle = () => Promise.resolve()
 
 beforeEach(async () => {
@@ -153,6 +158,25 @@ describe('before the profiles have been read from storage', () => {
     await useLocalProfilesStore.persist.rehydrate()
     await settle()
     expect(kept('m').view).toBe(false)
+  })
+})
+
+// A window in the background gets its notices late and one by one: the tabs or the profiles before the records.
+describe('a cleanup with records another window has written since', () => {
+  const elsewhere = (key: string, paneKey: string, record: object) => {
+    const stored = JSON.parse(localStorage.getItem(key)!)
+    stored.state.byPane[paneKey] = record
+    localStorage.setItem(key, JSON.stringify(stored))
+  }
+  it.each([['a deleted profile', () => void deleteSlave(SLAVE)], ['a closed tab', () => useTabStore.getState().closeTab('m-web')]])('%s does not write the old ones back', async (_name, go) => {
+    elsewhere(STORAGE_KEYS.SESSION_VIEW, viewKey('m-term', 'p-m-term'), { view: 'chat', binding: 'b' })
+    useTabStore.setState((t) => ({ tabs: { ...t.tabs, 'm-term': { ...t.tabs['m-term'], layout: { type: 'split', id: 'x', direction: 'h', sizes: [50, 50], children: [t.tabs['m-term'].layout, { type: 'leaf', pane: { id: 'p-two', content: { kind: 'browser', url: 'https://a.test/' } } }] } } } }) as never)
+    elsewhere(STORAGE_KEYS.BROWSER_LAST_URL, 'p-two', { from: 'https://a.test/', url: 'https://a.test/new' })
+    go()
+    await settle()
+    const stored = (key: string) => JSON.parse(localStorage.getItem(key)!).state.byPane
+    expect(stored(STORAGE_KEYS.BROWSER_LAST_URL)['p-two']?.url).toBe('https://a.test/new')
+    expect(stored(STORAGE_KEYS.SESSION_VIEW)[viewKey('m-term', 'p-m-term')].view).toBe('chat')
   })
 })
 

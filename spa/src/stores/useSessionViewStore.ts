@@ -107,9 +107,11 @@ export function installSessionViewCleanup(): () => void {
       forgetDockDraftsOfPane(paneId)
       forgetDeckPane(paneId)
     }
-    const { byPane } = useSessionViewStore.getState()
-    const kept = Object.entries(byPane).filter(([key]) => keys.has(key))
-    if (kept.length < Object.keys(byPane).length) useSessionViewStore.setState({ byPane: Object.fromEntries(kept) })
+    const all = () => Object.entries(useSessionViewStore.getState().byPane)
+    if (all().every(([key]) => keys.has(key))) return
+    // Another window may have written since: this writes the whole table, so it starts from what is stored.
+    void useSessionViewStore.persist.rehydrate()
+    useSessionViewStore.setState({ byPane: Object.fromEntries(all().filter(([key]) => keys.has(key))) })
   })
   const uninstall = () => {
     unsubscribe()

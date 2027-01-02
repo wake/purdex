@@ -21,39 +21,49 @@ export function openPaneIds(): Set<string> {
 }
 
 /**
- * `prune` gets the open tabs after any change of them, to drop what it keeps for the others. Subscriptions, not a hook in the
- * close paths: a world is also replaced wholesale (rehydrate, Profile Sync, a switch). A change only SCHEDULES the look: a switch
- * writes three stores, and between two of them (or of its rollback) the world about to be shown is neither on screen nor parked.
- * Another window's switch arrives store by store, each in its own task, so nothing is judged until the three agree; the last one
- * to arrive asks again. Nor before tabs and profiles have hydrated. Returns the uninstall function.
+ * Can it be said which tabs are open? Not before tabs and profiles have hydrated. Nor while another window's switch arrives here
+ * store by store, each in its own task: until the three agree, a world about to be shown may be neither on screen nor parked.
+ */
+export function openTabsSettled(): boolean {
+  // An empty tab world is real after the last tab closed, but also what the store looks like before it has hydrated.
+  if (Object.keys(useTabStore.getState().tabs).length === 0 && !useTabStore.persist.hasHydrated()) return false
+  return useLocalProfilesStore.persist.hasHydrated() && readMasterWorld().settled
+}
+
+/**
+ * `fn` runs after any write that may have changed the open tabs, or whether that can be said (`openTabsSettled`). It runs INSIDE
+ * the write, and a switch makes three (and may roll them back): schedule the look, do not take it. Returns the uninstall function.
+ */
+export function onOpenTabsWrite(fn: () => void): () => void {
+  const offs = [
+    useTabStore.subscribe((next, prev) => { if (next.tabs !== prev.tabs || next.worldEpoch !== prev.worldEpoch) fn() }),
+    useLocalProfilesStore.subscribe((next, prev) => {
+      if (next.parkedMaster !== prev.parkedMaster || next.slaves !== prev.slaves || next.worldEpoch !== prev.worldEpoch) fn()
+    }),
+    useWorkspaceStore.subscribe((next, prev) => { if (next.worldEpoch !== prev.worldEpoch) fn() }),
+    useTabStore.persist.onFinishHydration(fn),
+    useLocalProfilesStore.persist.onFinishHydration(fn),
+  ]
+  return () => { for (const off of offs) off() }
+}
+
+/**
+ * `prune` gets the open tabs once a change of them is complete, to drop what it keeps for the others. Subscriptions, not a hook
+ * in the close paths: a world is also replaced wholesale (rehydrate, Profile Sync, a switch). Returns the uninstall function.
  */
 export function watchOpenTabs(prune: (tabs: Tab[]) => void): () => void {
   let scheduled = false
   let stopped = false
-  const check = () => {
-    scheduled = false
-    if (stopped) return
-    // An empty tab world is real after the last tab closed, but also what the store looks like before it has hydrated.
-    if (Object.keys(useTabStore.getState().tabs).length === 0 && !useTabStore.persist.hasHydrated()) return
-    if (!useLocalProfilesStore.persist.hasHydrated() || !readMasterWorld().settled) return
-    prune(openTabs())
-  }
-  const schedule = () => {
+  const off = onOpenTabsWrite(() => {
     if (scheduled) return
     scheduled = true
-    queueMicrotask(check)
-  }
-  const offs = [
-    useTabStore.subscribe((next, prev) => { if (next.tabs !== prev.tabs || next.worldEpoch !== prev.worldEpoch) schedule() }),
-    useLocalProfilesStore.subscribe((next, prev) => {
-      if (next.parkedMaster !== prev.parkedMaster || next.slaves !== prev.slaves || next.worldEpoch !== prev.worldEpoch) schedule()
-    }),
-    useWorkspaceStore.subscribe((next, prev) => { if (next.worldEpoch !== prev.worldEpoch) schedule() }),
-    useTabStore.persist.onFinishHydration(schedule),
-    useLocalProfilesStore.persist.onFinishHydration(schedule),
-  ]
+    queueMicrotask(() => {
+      scheduled = false
+      if (!stopped && openTabsSettled()) prune(openTabs())
+    })
+  })
   return () => {
     stopped = true
-    for (const off of offs) off()
+    off()
   }
 }

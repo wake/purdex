@@ -85,9 +85,11 @@ export function installBrowserLastUrlCleanup(): () => void {
   const unsubscribe = watchOpenTabs((tabs) => {
     const alive = new Set(tabs.flatMap((tab) => collectLeaves(tab.layout))
       .filter((p) => p.content.kind === 'browser').map((p) => p.id))
-    const { byPane } = useBrowserLastUrlStore.getState()
-    const kept = Object.entries(byPane).filter(([paneId]) => alive.has(paneId))
-    if (kept.length < Object.keys(byPane).length) useBrowserLastUrlStore.setState({ byPane: Object.fromEntries(kept) })
+    const all = () => Object.entries(useBrowserLastUrlStore.getState().byPane)
+    if (all().every(([paneId]) => alive.has(paneId))) return
+    // Another window may have written since: this writes the whole table, so it starts from what is stored.
+    void useBrowserLastUrlStore.persist.rehydrate()
+    useBrowserLastUrlStore.setState({ byPane: Object.fromEntries(all().filter(([paneId]) => alive.has(paneId))) })
   })
   const uninstall = () => {
     unsubscribe()

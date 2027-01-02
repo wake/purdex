@@ -66,6 +66,9 @@ const has = (pane: string, s: string) => ({
 const ALL = { draft: true, attachments: true, queue: true, panel: true, deckFold: true, chatFold: true, deckScroll: true, chatScroll: true, deckPane: true }
 const NONE = Object.fromEntries(Object.keys(ALL).map((k) => [k, false]))
 
+/** Whose world the screen shows: a switch stamps both live stores, and until they agree with the profiles nothing is judged. */
+const stamp = (worldId: string) => { useTabStore.setState({ worldId }); useWorkspaceStore.setState({ worldId }) }
+
 /** The release is evaluated once the synchronous write that caused it has finished (a microtask later). */
 const settle = () => Promise.resolve()
 
@@ -77,6 +80,7 @@ beforeEach(() => {
   useHistoryStore.setState({ closedTabs: [] })
   vi.spyOn(useHistoryStore.persist, 'hasHydrated').mockReturnValue(true) // the test storage hydrates asynchronously
   useLocalProfilesStore.setState({ activeProfileId: 'master', parkedMaster: null, slaves: {}, slaveOrder: [] })
+  stamp('master')
   off = installPaneRelease()
 })
 afterEach(() => { off(); vi.restoreAllMocks(); vi.useRealTimers(); clearAllSendQueues(); clearAllDrafts(); clearAllAttachments(); clearAllPanels(); localStorage.clear() })
@@ -285,12 +289,14 @@ describe('a profile switch is not a deletion (the old world is parked, and may c
     fill(A, 's1')
     // switch: the live tabs become the slave\'s, the master is parked
     useLocalProfilesStore.setState({ activeProfileId: 'slave-1', parkedMaster: world(tabA) })
+    stamp('slave-1')
     useTabStore.setState({ tabs: { [tabB.id]: tabB }, tabOrder: [tabB.id], activeTabId: tabB.id })
     await settle()
     expect(has(A, 's1')).toEqual(ALL)
     // and back
     useTabStore.setState({ tabs: { [tabA.id]: tabA }, tabOrder: [tabA.id], activeTabId: tabA.id })
     useLocalProfilesStore.setState({ activeProfileId: 'master', parkedMaster: null })
+    stamp('master')
     await settle()
     expect(has(A, 's1')).toEqual(ALL)
   })
@@ -299,6 +305,7 @@ describe('a profile switch is not a deletion (the old world is parked, and may c
     fill(A, 's1')
     useTabStore.setState({ tabs: { [tabB.id]: tabB }, tabOrder: [tabB.id], activeTabId: tabB.id })
     useLocalProfilesStore.setState({ activeProfileId: 'slave-1', parkedMaster: world(tabA) })
+    stamp('slave-1')
     await settle()
     expect(has(A, 's1')).toEqual(ALL)
   })
@@ -329,11 +336,11 @@ describe('a profile switch is not a deletion (the old world is parked, and may c
 
   it('a parked world that is thrown away finally releases its panes (no permanent leak)', async () => {
     fill(A, 's1')
-    useLocalProfilesStore.setState({ activeProfileId: 'slave-1', parkedMaster: world(tabA) })
+    useLocalProfilesStore.setState({ slaves: { x: { id: 'x', name: 'x', createdAt: 0, shownHostIds: [], world: world(tabA) } }, slaveOrder: ['x'] })
     useTabStore.setState({ tabs: { [tabB.id]: tabB }, tabOrder: [tabB.id], activeTabId: tabB.id })
     await settle()
     expect(has(A, 's1')).toEqual(ALL)
-    useLocalProfilesStore.setState({ parkedMaster: null }) // e.g. the slave was promoted over it / deleted
+    useLocalProfilesStore.getState().removeSlave('x')
     await settle()
     expect(has(A, 's1')).toEqual(NONE)
   })
@@ -407,6 +414,7 @@ describe('a closed tab can be reopened with the same panes, so its state is kept
     fill(A, 's1')
     close(tabA)
     useLocalProfilesStore.setState({ activeProfileId: 'slave-1', parkedMaster: { tabs: { [tabA.id]: tabA }, workspaces: [], activeWorkspaceId: null, activeTabId: null } })
+    stamp('slave-1')
     useHistoryStore.getState().clearClosedTabs()
     await settle()
     expect(has(A, 's1')).toEqual(ALL)
