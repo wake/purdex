@@ -20,7 +20,8 @@ const CONTROL =new RegExp('[\\u0000-\\u0009\\u000B-\\u001F\\u007F-\\u009F]', 'g'
 
 // A command name runs from "/" to the first white space; only [A-Za-z0-9_:-] (or nothing) makes one, so a file path is a
 // message. Measured on Claude Code 2.1.358: a newline ends the name too, and a lone "/" runs the menu's first entry.
-const SLASH_COMMAND = /^\/[\w:-]*(?:\s|$)/
+// Leading white space does not make it a message. Same rule as the daemon's slashcmds.Name (testdata/slash/cases.json).
+const SLASH_COMMAND = /^[\p{White_Space}\u200C\u200D]*\/[\w:-]*(?:[\t\n\f\r\p{Z}]|$)/u
 export const isSlashCommand = (text: string): boolean => SLASH_COMMAND.test(text)
 
 /** The text as it would be sent: control characters but \n gone, tabs -> 4 spaces, trailing spaces and blank head / tail lines trimmed. */

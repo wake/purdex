@@ -15,6 +15,7 @@ import (
 	"github.com/wake/purdex/internal/convfeed"
 	"github.com/wake/purdex/internal/convmodel"
 	"github.com/wake/purdex/internal/promptq"
+	"github.com/wake/purdex/internal/slashcmds"
 )
 
 // Sending through the session's own mod (interface U3 plan D7): POST …/submit and …/interrupt. Nothing is ever typed
@@ -62,14 +63,9 @@ const (
 
 var clientMsgIDRe = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
-// A command name runs from "/" to the first white space; only [A-Za-z0-9_:-] (or nothing) makes one, so a file path is a
-// message. Measured on Claude Code 2.1.358: a newline ends the name too, and a lone "/" runs the menu's first entry.
-// \p{Z} because Go's \s is ASCII only.
-var slashCommandRe = regexp.MustCompile(`^/[\w:-]*(?:[\s\p{Z}]|$)`)
-
 // sanitizePrompt applies the iOS SendPlan rules: control characters other than \n are dropped (a tab first becomes four
 // spaces), trailing spaces of every line and blank lines at the head and the tail go, and what is left must be 1 … 4000
-// UTF-8 bytes. A slash command (slashCommandRe) or a leading "!" (a shell line) needs the terminal (needs_terminal). code is
+// UTF-8 bytes. A slash command (slashcmds.Name, which skips leading white space) or a leading "!" (a shell line) needs the terminal (needs_terminal). code is
 // the error code of a refusal.
 func sanitizePrompt(s string) (text, code string) {
 	if !utf8.ValidString(s) {
@@ -100,12 +96,13 @@ func sanitizePrompt(s string) (text, code string) {
 		lines = lines[:len(lines)-1]
 	}
 	text = strings.Join(lines, "\n")
+	_, slash := slashcmds.Name(text)
 	switch {
 	case text == "":
 		return "", "empty_text"
 	case len(text) > maxPromptBytes:
 		return "", "too_long"
-	case slashCommandRe.MatchString(text) || text[0] == '!':
+	case slash || text[0] == '!':
 		return "", "needs_terminal"
 	}
 	return text, ""
