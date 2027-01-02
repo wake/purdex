@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/wake/purdex/internal/execstat"
+	"github.com/wake/purdex/internal/redact"
 	"github.com/wake/purdex/internal/wwd/wire"
 )
 
@@ -146,7 +147,7 @@ func serveTar(w http.ResponseWriter, r *http.Request, ref Ref) {
 	br := bufio.NewReaderSize(pipe, 64<<10)
 	if _, perr := br.Peek(512); perr != nil { // a tar from git archive is padded to 10 KB at the least: less than a block means git failed
 		_ = cmd.Wait()
-		http.Error(w, fmt.Sprintf("snapshot: git archive: %s", strings.TrimSpace(errb.String())), http.StatusInternalServerError)
+		http.Error(w, fmt.Sprintf("snapshot: git archive: %s", redact.Text(strings.TrimSpace(errb.String()))), http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-tar")

@@ -644,7 +644,7 @@ the one key `pdx setup` never overwrites, so it is set by hand, once per host, a
   command is then no task, and an ad-hoc job.
 * **A pattern that expands is not a package.** The fast-lane task (`go-pkg`, `local = true`) takes packages by name; a pattern with `...` is never
   its. `go test ./...` (the whole tree) is `go-all`, the task that spells `./...` out, a release task through the queue; `go test ./internal/...` and other
-  recursive patterns are `go-changed` (merge, through the queue); `go test -race ./...` is `go-race`. A task with a count limit
+  recursive patterns are `go-changed` (merge, through the queue); `go test -race ./...` is `go-race` (a wwd from before #4699 sends that one back: the report then says its wwd may be older). A task with a count limit
   (`local = "packages<=N"`) is also queued, not run here, once an argument is a pattern. The check on a local-only task is in `internal/wwd/entry`
   (`matchTask`), not in the manifest; `TestMatch_NoRecursivePatternIsEverLocal` keeps it for purdex's.
 * A command that is a queued task is rewritten only when some host can take it **now**: `pdx entry match` reads the local wwd's pool (2 s) and a

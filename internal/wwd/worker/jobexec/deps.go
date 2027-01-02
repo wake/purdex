@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/wake/purdex/internal/execstat"
+	"github.com/wake/purdex/internal/redact"
 	"github.com/wake/purdex/internal/wwd/deps"
 	"github.com/wake/purdex/internal/wwd/run"
 	"github.com/wake/purdex/internal/wwd/snapshot"
@@ -240,8 +241,9 @@ func depsSandbox(sb *run.Sandbox, cacheDir string) *run.Sandbox {
 	return &c
 }
 
+// installTail is the end of what an install printed, for an error that the origin is told: masked, and before it is cut.
 func installTail(tail []byte) string {
-	s := strings.TrimSpace(string(tail))
+	s := redact.Text(strings.TrimSpace(string(tail)))
 	if s == "" {
 		return ""
 	}

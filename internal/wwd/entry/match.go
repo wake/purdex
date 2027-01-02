@@ -3,6 +3,7 @@ package entry
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/wake/purdex/internal/wwd/manifest"
@@ -66,7 +67,12 @@ func matchTask(root, cwd string, cmd []string, t *manifest.Task) ([]string, bool
 	}
 	rest := cmd[i:]
 	taskDir := filepath.Join(root, filepath.FromSlash(t.Cwd))
-	if !within(taskDir, cwd) || !noLinks(root, taskDir) {
+	// below a link `..` is another place for the system than for the path as spelled: nothing typed there is a task (#4698)
+	if !within(taskDir, cwd) || !noLinks(root, taskDir) || !noLinks(root, cwd) {
+		return nil, false
+	}
+	// cmd[:i] are the words the command shares with the task: a relative path among them is the task's only where the task runs (#4697)
+	if filepath.Clean(cwd) != taskDir && slices.ContainsFunc(cmd[:i], func(w string) bool { return relativePath(cmd[0], w) }) {
 		return nil, false
 	}
 	switch t.Args {
@@ -243,6 +249,23 @@ func equal(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// goPathFlags are the flags of go whose value is a file or directory it reads: what is tested depends on it.
+var goPathFlags = map[string]bool{"-C": true, "-modfile": true, "-overlay": true, "-pgo": true}
+
+// relativePath says whether a word of tool's command, or the value joined to a flag, reads as a path relative to the working directory: one
+// written with a dot directory, also in a list (`fmt,./lib`). go takes little else for one (`internal/x` is an import path, `-run TestA/sub` a
+// regexp): a source file, and the value of a flag that names a file or directory to read. For another tool a slash is enough, and a word that is
+// no path after all costs the match, never a wrong one. A bare name (`-p tsconfig.json`) cannot be told from a word.
+func relativePath(tool, w string) bool {
+	if tool == "go" && (goPathFlags[strings.Replace(flagName(w), "--", "-", 1)] || strings.HasSuffix(w, ".go")) {
+		return true
+	}
+	if strings.HasPrefix(w, "-") {
+		_, w, _ = strings.Cut(w, "=")
+	}
+	return w == "." || w == ".." || strings.Contains(w, "./") || (tool != "go" && strings.Contains(w, "/") && !filepath.IsAbs(w))
 }
 
 // flagName is a flag without a value joined to it.

@@ -383,7 +383,8 @@ func (m *Module) killClaimLost(w http.ResponseWriter, t team.Team, mr memberRow)
 
 // killMember ends the tmux session the member's spawn created, and no other
 // (P4-5: id, generation, @pdx_spawn_op tag): one identity read of the id,
-// then a kill by id under that generation. On another generation the
+// then a kill by id under that generation and tag, both compared again by
+// the tmux server where it kills. On another generation the
 // session died with its server: nothing is killed. "" means nothing of the
 // member runs any more; else why the row must stay: the tag is gone (409),
 // or the read failed (503). A gone member (its shell may be left) skips the
@@ -391,6 +392,13 @@ func (m *Module) killClaimLost(w http.ResponseWriter, t team.Team, mr memberRow)
 // active one never does. An unrecorded id never becomes a target (":" names
 // tmux's current session).
 func (m *Module) killMember(mr memberRow) (int, string, string) {
+	return m.killMemberWith(mr, func() (bool, error) {
+		return m.tmux.KillSessionIfTagged(mr.TmuxID, mr.TmuxInstance, spawnTagOption, mr.SpawnOp)
+	})
+}
+
+// killMemberWith is killMember with the caller's way to send that kill.
+func (m *Module) killMemberWith(mr memberRow, kill func() (bool, error)) (int, string, string) {
 	var id tmux.PaneIdentity
 	err := fmt.Errorf("no tmux session id recorded (%q): %w", mr.TmuxID, tmux.ErrNoSession)
 	if strings.HasPrefix(mr.TmuxID, "$") {
@@ -406,8 +414,13 @@ func (m *Module) killMember(mr memberRow) (int, string, string) {
 	case id.SessionID != mr.TmuxID || id.Tag != mr.SpawnOp:
 		return http.StatusConflict, team.ErrNotYourMember, "tmux session " + mr.TmuxID + " no longer carries this member's spawn tag; not killed"
 	}
-	if _, err := m.tmux.KillSessionIfInstance(mr.TmuxID, mr.TmuxInstance); err != nil && !errors.Is(err, tmux.ErrNoSession) {
+	killed, err := kill()
+	switch {
+	case errors.Is(err, tmux.ErrNoSession):
+	case err != nil:
 		return http.StatusServiceUnavailable, team.ErrNotReady, "tmux kill-session failed; retry: " + err.Error()
+	case !killed: // its tag or its server changed since the read: the retry reads which
+		return http.StatusServiceUnavailable, team.ErrNotReady, "tmux session " + mr.TmuxID + " changed while it was being closed; not killed; retry"
 	}
 	return 0, "", ""
 }
