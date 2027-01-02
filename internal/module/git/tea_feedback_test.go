@@ -250,6 +250,18 @@ func TestGiteaFeedback_CacheForSixtySecondsAndSharedWithReview(t *testing.T) {
 	assert.Equal(t, 8, execs(t, dir), "expired: the login list, the pull request and the reviews again")
 }
 
+func TestGiteaFeedback_ChecksThatChangedAreNotServedFromTheCache(t *testing.T) {
+	none := okJSON([]any{})
+	m, _, dir, clk := giteaFeedback(t, combined(gstatus("failure", "lint", "")), none,
+		twoLogins(), okJSON([]giteaPR{gpr(1, "main")}), combined(gstatus("success", "lint", "")), none)
+	require.Equal(t, 200, asAdmin(m, context.Background()).Code)
+	clk.add(59 * time.Second)
+	assert.Len(t, decode(t, askFeedback(m, context.Background())).Checks, 1)
+	clk.add(2 * time.Second) // the pull request has expired, that feedback has not
+	assert.Empty(t, decode(t, askFeedback(m, context.Background())).Checks)
+	assert.Equal(t, 8, execs(t, dir))
+}
+
 func TestGiteaFeedback_NoDeadlockBesideAReviewWithOneSlot(t *testing.T) {
 	m, _, dir, _ := giteaFeedback(t, combined(), okJSON([]any{}))
 	m.ghSem <- struct{}{}

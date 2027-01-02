@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"time"
 )
@@ -67,7 +68,11 @@ func (m *Module) feedback(ctx context.Context, cwd string) (*Feedback, error) {
 	if rv.PR == nil {
 		return emptyFeedback(ri.provider), nil
 	}
-	v, err := m.cached(ctx, ri, "feedback:"+strconv.Itoa(rv.PR.Number), func() (any, error) {
+	kind := "feedback:" + strconv.Itoa(rv.PR.Number)
+	if rv.Checks != nil { // other failures (a new commit, a rerun) are another lookup: the answer has them in it
+		kind += fmt.Sprintf(":%d:%q", rv.Checks.Failed, rv.Checks.Failing)
+	}
+	v, err := m.cached(ctx, ri, kind, func() (any, error) {
 		if ri.provider == "gitea" {
 			return m.tea.feedback(context.Background(), ri.login, ri.owner, ri.repo, rv)
 		}
