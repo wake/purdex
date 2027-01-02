@@ -118,6 +118,11 @@ export function selectSubmitResetV1(hostId: string): (s: Pick<NexHostState, 'byH
   return (s) => s.byHost[hostId]?.daemonCapabilities?.includes('sessions.submit_reset.v1') === true
 }
 
+/** The daemon lists `sessions.named_owner.v1`: `expected_session_id` on submit, send-now and recall finds that conversation, not only the most recent one. */
+export function selectNamedOwnerV1(hostId: string): (s: Pick<NexHostState, 'byHost'>) => boolean {
+  return (s) => s.byHost[hostId]?.daemonCapabilities?.includes('sessions.named_owner.v1') === true
+}
+
 /** The daemon lists `team.ask_chat.v1`: a `hook_ask` can be answered in words (decide `deny` + `hook.message`). */
 export function selectAskChatV1(hostId: string): (s: Pick<NexHostState, 'byHost'>) => boolean {
   return (s) => s.byHost[hostId]?.daemonCapabilities?.includes('team.ask_chat.v1') === true

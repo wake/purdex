@@ -42,7 +42,7 @@ export function terminalAdapter(hostId: string, sessionId: string, sessionCode?:
     kind: 'terminal',
     canSend: terminalCanSend,
     recall: true,
-    takeBack: typedRecall(hostId, target),
+    takeBack: typedRecall(hostId, sessionId, target),
     sendNow: typedSendNow(hostId, sessionId, target),
     // a message Claude Code queued while busy is written to the transcript when it reads it (source `queued`, no client_msg_id), minutes later
     port: () => ({ ...typedSendPort(hostId, sessionId, target), echo: ECHO }),

@@ -20,6 +20,7 @@ const ROWS: Record<string, Row> = {
   waiting: { terminal: true },
   dialog_open: { terminal: true },
   not_claude: { terminal: true },
+  not_in_front: { terminal: true },
   no_owner_yet: { terminal: true },
   tmux_unavailable: { terminal: true },
   generation: {},
