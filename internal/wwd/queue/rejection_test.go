@@ -35,11 +35,15 @@ func TestWhatAnOldWorkerSaysOfAFailedInstallIsKeptMasked(t *testing.T) {
 // password, with no scheme before it.
 func TestTheWordAnOldWorkerCutIsMasked(t *testing.T) {
 	head := "deps_install_failed: the dependencies (key k) failed to install 2 times in a row on this host: install go.sum: exit status 1: "
-	cut := "do-not-leak@example.invalid/x.git: 403 pkg@1.2.3 "
-	cut += strings.Repeat("y", 400-len(cut))
-	got := maskRejection(head + cut)
-	assert.NotContains(t, got, "do-not-leak")
-	assert.Contains(t, got, head+"[redacted]@example.invalid/x.git: 403 pkg@1.2.3 yyy")
+	url := "https://fakeuser:fake-do-not-leak@example.invalid/x.git: 403 pkg@1.2.3 "
+	for i := range strings.Index(url, "leak") { // wherever the cut went through the URL
+		cut := url[i:] + strings.Repeat("y", 400-len(url[i:]))
+		got := maskRejection(head + cut)
+		assert.NotContains(t, got, "leak", "cut at %q", url[:i])
+		assert.Contains(t, got, "[redacted]@example.invalid/x.git: 403 pkg@1.2.3 yyy", "cut at %q", url[:i])
+	}
+	token := "//fake-do-not-leak@example.invalid/x "
+	assert.NotContains(t, maskRejection(head+token+strings.Repeat("y", 400-len(token))), "leak", "a token is given as the user alone")
 	whole := head + "pkg@1.2.3 is not in the registry"
 	assert.Equal(t, whole, maskRejection(whole), "a text that was not cut has no such word")
 }
@@ -96,4 +100,31 @@ func TestARejectionOverTheCapIsRefused(t *testing.T) {
 	_, err := f.q.Result(bg, id, wire.ResultRequest{ClaimID: c.ClaimID, State: wire.StateFailed})
 	require.NoError(t, err)
 	assert.ErrorIs(t, f.putLog(t, id, c.ClaimID, body), ErrLogTooLarge)
+}
+
+// Only what can be such a line is read into memory: a longer log is kept as it came.
+func TestALongLogOfAnUnstartedJobIsPassedThrough(t *testing.T) {
+	f := newFixture(t)
+	id, c := f.running(t)
+	_, err := f.q.Result(bg, id, wire.ResultRequest{ClaimID: c.ClaimID, State: wire.StateFailed})
+	require.NoError(t, err)
+	body := "deps_install_failed: " + strings.Repeat("a word ", maxRejection/7)
+	r := &countingReader{r: strings.NewReader(body)}
+	out, err := f.q.maskLog(bg, id, r)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, r.n, maxRejection+1, "the rest is not read yet")
+	b, err := io.ReadAll(out)
+	require.NoError(t, err)
+	assert.True(t, string(b) == body, "every byte comes through")
+}
+
+type countingReader struct {
+	r io.Reader
+	n int
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += n
+	return n, err
 }

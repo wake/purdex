@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -21,9 +22,12 @@ const (
 	installSaid   = " in a row on this host" // what the install printed follows; before it is the key, which is no secret
 	// oldCut is how much of the end of the output such a worker sends; it cut first, so the first word may be the rest of a URL's password.
 	oldCut = 400
+	// maxRejection is more than such a line can be: a longer log is something else.
+	maxRejection = 64 << 10
 )
 
-var cutUserinfo = regexp.MustCompile(`^[^/\s]*@`)
+// cutUserinfo is the rest of a URL up to its @, wherever the cut went through it: in the scheme, in the //, or after them.
+var cutUserinfo = regexp.MustCompile(`^[^/\s]*/{0,2}[^/\s]*@`)
 
 func maskRejection(line string) string {
 	if !strings.HasPrefix(line, installFailed) {
@@ -52,8 +56,8 @@ func maskSummary(req wire.ResultRequest) *wire.Summary {
 	return &s
 }
 
-// maskLog is the log of a job as it is kept: that of a job that came back unstarted is read whole and masked, any other is passed
-// through. A worker sends the log of such a job after its result.
+// maskLog is the log of a job as it is kept: that of a job that came back unstarted is masked, any other (and one too long to be a
+// rejection) is passed through. A worker sends the log of such a job after its result.
 func (q *Queue) maskLog(ctx context.Context, id string, body io.Reader) (io.Reader, error) {
 	var unstarted bool
 	err := q.db.QueryRowContext(ctx, `SELECT state = ? AND json_extract(result, '$.exit') IS NULL AND json_extract(result, '$.started_at') IS NULL
@@ -64,12 +68,15 @@ func (q *Queue) maskLog(ctx context.Context, id string, body io.Reader) (io.Read
 	if err != nil || !unstarted {
 		return body, err
 	}
-	b, err := io.ReadAll(io.LimitReader(body, q.maxLog+1))
+	b, err := io.ReadAll(io.LimitReader(body, maxRejection+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(b)) > q.maxLog {
 		return nil, ErrLogTooLarge
+	}
+	if len(b) > maxRejection {
+		return io.MultiReader(bytes.NewReader(b), body), nil
 	}
 	return strings.NewReader(maskRejection(string(b))), nil
 }

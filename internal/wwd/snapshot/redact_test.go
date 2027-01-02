@@ -56,3 +56,26 @@ func TestWhatAnOldOriginSaysIsMasked(t *testing.T) {
 	require.ErrorAs(t, err, &oe)
 	assert.Equal(t, "snapshot: fatal: unable to access 'https://[redacted]@example.invalid/x.git/': 403", oe.Body)
 }
+
+// An answer that broke off, or is longer than is read, may end inside a URL, before the @ that tells its password apart: the last word goes.
+func TestTheWordAnOriginsAnswerBreaksOffInIsDropped(t *testing.T) {
+	for name, c := range map[string]struct{ said, length, want string }{
+		"the connection broke": {"snapshot: fatal: https://fakeuser:fake-do-not-leak", "500", "snapshot: fatal:"},
+		"too long":             {"snapshot: " + strings.Repeat("y", 4<<10-40) + " https://fakeuser:fake-do-not-leak@example.invalid/", "", "snapshot: " + strings.Repeat("y", 4<<10-40)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if c.length != "" {
+					w.Header().Set("Content-Length", c.length)
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(c.said))
+			}))
+			t.Cleanup(srv.Close)
+			_, err := NewClient(srv.URL, "t").Tar(t.Context(), "j_1", wire.NewClaimID())
+			var oe *OriginError
+			require.ErrorAs(t, err, &oe)
+			assert.True(t, oe.Body == c.want, "ends in %q", oe.Body[max(0, len(oe.Body)-40):])
+		})
+	}
+}

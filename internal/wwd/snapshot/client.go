@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -119,7 +120,10 @@ func (c *Client) get(ctx context.Context, jobID string, q url.Values) (io.ReadCl
 		if resp.StatusCode == http.StatusOK {
 			return resp.Body, nil
 		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10)) // drained, so that the connection is reused
+		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<10)) // drained, so that the connection is reused
+		if rerr != nil || len(body) == 4<<10 {
+			body = body[:bytes.LastIndexAny(body, " \t\r\n")+1] // it may end inside a URL, whose password nothing tells apart without the @
+		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 		switch {
