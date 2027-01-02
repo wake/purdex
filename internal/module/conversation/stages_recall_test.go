@@ -251,9 +251,9 @@ func TestRecall_RefusedAndUnknownAnswersNameNothing(t *testing.T) {
 func TestStages_ALookAtTheOldFullQueueAfterARecallIsNotLossy(t *testing.T) {
 	base := time.UnixMilli(1791378000000)
 	now := base.Add(time.Minute)
-	full := func(t *testing.T) (*recallEnv, func() string) {
+	queueOf := func(t *testing.T, n int) (*recallEnv, func() string) {
 		var rows, texts []string
-		for i := range ccnorm.MaxQueueEntries {
+		for i := range n {
 			texts = append(texts, fmt.Sprintf("q%d", i))
 			rows = append(rows, queueRowAt("enqueue", texts[i], float64(100+i)))
 		}
@@ -263,7 +263,7 @@ func TestStages_ALookAtTheOldFullQueueAfterARecallIsNotLossy(t *testing.T) {
 		l := &re.mod.stages
 		l.begin(sid, "a", "question 0", base)
 		l.set(sid, "a", stageEntered, "", "fill", base)
-		l.observe(sid, []ccnorm.Queued{uq("question 0", base)}, false, nil, base) // queued, then read: its row is not among the fifty
+		l.observe(sid, []ccnorm.Queued{uq("question 0", base)}, false, nil, base) // queued, then read: its row is not among these
 		re.popped = strings.Join(texts, "\n")
 		return re, func() string {
 			all, _ := l.snapshot(sid, now)
@@ -281,7 +281,7 @@ func TestStages_ALookAtTheOldFullQueueAfterARecallIsNotLossy(t *testing.T) {
 	}
 
 	t.Run("the id that left earlier is settled", func(t *testing.T) {
-		re, stage := full(t)
+		re, stage := queueOf(t, ccnorm.MaxQueueEntries)
 		look(t, re)
 		require.Equal(t, stageQueued, stage(), "the premise: a full queue proves nothing")
 		re.ok(t, re.recall("rc"), re.popped)
@@ -291,7 +291,7 @@ func TestStages_ALookAtTheOldFullQueueAfterARecallIsNotLossy(t *testing.T) {
 
 	for name, content := range map[string]string{"a message": "new", "a notice": noticeText} {
 		t.Run(name+" queued since pushed a row out", func(t *testing.T) {
-			re, stage := full(t)
+			re, stage := queueOf(t, ccnorm.MaxQueueEntries)
 			re.ok(t, re.recall("rc"), re.popped)
 			appendRows(t, re.path, queueRowAt("enqueue", content, 200))
 			look(t, re)
@@ -299,8 +299,17 @@ func TestStages_ALookAtTheOldFullQueueAfterARecallIsNotLossy(t *testing.T) {
 		})
 	}
 
+	t.Run("a notice queued since filled it", func(t *testing.T) {
+		re, stage := queueOf(t, ccnorm.MaxQueueEntries-1)
+		re.mod.stages.observe(sid, []ccnorm.Queued{uq("other", base)}, true, nil, now) // lossy, so that the recall's own look settles nothing
+		re.ok(t, re.recall("rc"), re.popped)
+		appendRows(t, re.path, queueRowAt("enqueue", noticeText, 200))
+		look(t, re)
+		assert.Equal(t, stageQueued, stage())
+	})
+
 	t.Run("a queue still full when the recall is long past may be missing rows", func(t *testing.T) {
-		re, stage := full(t)
+		re, stage := queueOf(t, ccnorm.MaxQueueEntries)
 		re.ok(t, re.recall("rc"), re.popped)
 		now = now.Add(recallTakenTTL)
 		look(t, re)

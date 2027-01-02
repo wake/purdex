@@ -85,12 +85,12 @@ func (t *recallTaken) pending(sid string, queue []ccnorm.Queued, now time.Time) 
 	})
 }
 
-// unchanged reports that the queue is, row for row, the one a recall took from sid within recallTakenTTL: nothing was queued since.
+// unchanged reports that the queue holds no row but those a recall took from sid within recallTakenTTL: nothing was queued since.
 func (t *recallTaken) unchanged(sid string, queue []ccnorm.Queued, now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return slices.ContainsFunc(t.m[sid], func(s takenSet) bool {
-		return now.Before(s.until) && len(queue) == len(s.rows) && !slices.ContainsFunc(queue, func(q ccnorm.Queued) bool { return !s.has(q) })
+		return now.Before(s.until) && !slices.ContainsFunc(queue, func(q ccnorm.Queued) bool { return !s.has(q) })
 	})
 }
 
