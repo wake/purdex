@@ -79,12 +79,19 @@ func TestKeysSubmit_OnlyTheForegroundClaudeIsTypedInto(t *testing.T) {
 				if te.keys.n() != 0 {
 					t.Fatalf("keys = %+v", te.keys.calls)
 				}
+				owner := sid
+				if who.pid == ownerB.PID {
+					owner = ownerB.SessionID
+				}
+				if all, _ := te.mod.stages.snapshot(owner, time.Now()); len(all) != 1 || all[0].Stage != stageFailed {
+					t.Fatalf("stages = %+v, want one failed", all)
+				}
 				te.front.set(true, nil)
 				answer(t, te.call("submit", "f1", who.named), 200, "handed", "keys", "")
 				if te.keys.n() != 2 || te.keys.calls[0].pane != who.pane {
 					t.Fatalf("keys = %+v", te.keys.calls)
 				}
-				if !slices.Equal(te.front.asked, []int{who.pid, who.pid}) {
+				if !slices.Equal(te.front.asked, []int{who.pid, who.pid, who.pid}) { // the refusal once, the send twice
 					t.Fatalf("asked about %v, want %d each time", te.front.asked, who.pid)
 				}
 			})
@@ -92,7 +99,7 @@ func TestKeysSubmit_OnlyTheForegroundClaudeIsTypedInto(t *testing.T) {
 	}
 }
 
-// The question is the last thing before the text: every other reason not to type is decided without it.
+// Asked twice when typing, before the text and before the Enter; a request that is not going to type never asks.
 func TestKeysSubmit_TheForegroundIsAskedOnlyWhenAboutToType(t *testing.T) {
 	te := keysEnv(t)
 	var typedBefore []int
@@ -100,15 +107,96 @@ func TestKeysSubmit_TheForegroundIsAskedOnlyWhenAboutToType(t *testing.T) {
 		typedBefore = append(typedBefore, te.keys.n())
 		return te.front.ask(ctx, pid)
 	}
-	te.light.seq = []string{"idle", "running"} // the second reading, right before the text
+	te.light.seq = []string{"running"}
 	answer(t, te.submit("f2", "x"), 409, "refused", "", "no_owner_yet")
+	te.light.seq = []string{"idle"}
+	errOf(t, te.submit("f2b", strings.Repeat("x", maxPromptBytes-3)+" @a"), 400, "too_long")
 	if len(typedBefore) != 0 {
 		t.Fatal("asked though nothing was going to be typed")
 	}
-	te.light.seq = []string{"idle"}
 	answer(t, te.submit("f3", "x"), 200, "handed", "keys", "")
-	if !slices.Equal(typedBefore, []int{0}) {
-		t.Fatalf("asked with %v keys already sent, want once before the text", typedBefore)
+	answer(t, te.submit("f3", "x"), 200, "handed", "keys", "") // a replay asks nothing
+	if !slices.Equal(typedBefore, []int{0, 1}) {
+		t.Fatalf("asked with %v keys already sent, want before the text and before the Enter", typedBefore)
+	}
+}
+
+// The question takes time: the light and the mod are read after it, so what changed meanwhile still blocks the typing.
+func TestKeysSubmit_WhatChangedDuringTheForegroundQuestionStillBlocks(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		during func(te *tenv)
+	}{
+		{"the light turned running", func(te *tenv) { te.light.seq = []string{"running"} }},
+		{"a mod connected and left again", func(te *tenv) {
+			te.owners.mu.Lock()
+			te.owners.m[sid] = "mod1"
+			te.owners.mu.Unlock()
+			te.mod.td.q.HasOwner(sid) // what the mod's poll records
+			te.owners.drop()
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			te := keysEnv(t)
+			later := time.Now().Add(2 * time.Hour) // a stopped clock: "just now" stays just now on a busy host
+			te.mod.td.q.(*promptq.Queue).Now = func() time.Time { return later }
+			te.mod.tune.keysAfter = time.Hour
+			te.mod.td.foreground = func(ctx context.Context, pid int) (bool, error) {
+				c.during(te)
+				return te.front.ask(ctx, pid)
+			}
+			answer(t, te.submit("f5", "x"), 409, "refused", "", "no_owner_yet")
+			if te.keys.n() != 0 {
+				t.Fatalf("keys = %+v", te.keys.calls)
+			}
+		})
+	}
+}
+
+// Nothing is claimed while the question is out: the same id is not told "unknown", and after a refusal it can be sent.
+func TestKeysSubmit_NothingIsClaimedWhileTheForegroundIsAsked(t *testing.T) {
+	te := keysEnv(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	te.mod.td.foreground = func(ctx context.Context, pid int) (bool, error) {
+		once.Do(func() {
+			close(entered)
+			<-release
+		})
+		return te.front.ask(ctx, pid)
+	}
+	te.front.set(false, nil)
+	done := make(chan int)
+	go func() { done <- te.submit("f6", "x").Code }()
+	<-entered
+	w := te.submit("f6", "x") // waits for the pane lock the first one holds, then gives up
+	close(release)
+	if first := <-done; first != 409 {
+		t.Fatalf("first = %d", first)
+	}
+	if w.Code != 429 {
+		t.Fatalf("second = %d %s, want busy", w.Code, w.Body.String())
+	}
+	te.front.set(true, nil)
+	answer(t, te.submit("f6", "x"), 200, "handed", "keys", "")
+}
+
+// A Claude suspended between the text and the Enter: the shell must not get the Enter.
+func TestKeysSubmit_NoEnterUnlessStillInTheForeground(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  error
+	}{{"not in front", nil}, {"cannot tell", errors.New("ps failed")}} {
+		t.Run(c.name, func(t *testing.T) {
+			te := keysEnv(t)
+			te.keys.onCall = func(keyCall) { te.front.set(false, c.err) }
+			answer(t, te.submit("f7", "x"), 409, "refused", "", "text_left_in_terminal")
+			te.front.set(true, nil)
+			answer(t, te.submit("f7", "x"), 200, "unknown", "keys", "")
+			if te.keys.n() != 1 || te.keys.calls[0].keys[0] != "x" || len(te.front.asked) != 2 {
+				t.Fatalf("keys = %+v, asked %v", te.keys.calls, te.front.asked)
+			}
+		})
 	}
 }
 
