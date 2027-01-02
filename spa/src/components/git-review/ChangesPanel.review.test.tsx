@@ -85,6 +85,25 @@ describe('the review line in the changes panel', () => {
   })
 })
 
+describe('a Gitea pull request in the changes panel', () => {
+  const t = (k: string) => useI18nStore.getState().t(k)
+  beforeEach(() => {
+    gitStatus.mockImplementation(async () => status()) // a new object per answer, as a real fetch gives
+    gitReview.mockResolvedValue({ ...review, provider: 'gitea' })
+  })
+
+  it('is asked again by the refresh button, not by switching the range', async () => {
+    mount()
+    await screen.findByText('Add the thing')
+    fireEvent.click(screen.getByRole('button', { name: 'origin/main' }))
+    await screen.findByRole('button', { name: 'feat' }) // the other range's list is in
+    expect(gitStatus).toHaveBeenCalledTimes(2)
+    expect(gitReview).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: t('changes.refresh') }))
+    await waitFor(() => expect(gitReview).toHaveBeenCalledTimes(2))
+  })
+})
+
 describe('the feedback preview in the changes panel', () => {
   const feedback = { provider: 'github', pr: { number: 12, url: 'https://x/12' }, checks: [{ name: 'lint', url: '', log: 'boom', log_truncated: false }], checks_omitted: 0, threads: [], threads_omitted: 0 }
   const adapter: DeckAdapter = { kind: 'terminal', canSend: () => true, recall: false, port: () => ({ interrupt: async () => ({ kind: 'accepted' }), submit: async () => ({ kind: 'accepted' }) }), upload: null }

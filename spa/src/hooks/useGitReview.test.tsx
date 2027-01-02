@@ -175,3 +175,135 @@ describe('useGitReview', () => {
     expect(signals[1].aborted).toBe(true)
   })
 })
+
+const moved = (rev: string): GitStatus => ({ ...status(rev), branch: 'c' })
+const gitea = (pending = 0): GitReview => ({ ...review(pending), provider: 'gitea' })
+const fails = () => guarded(() => Promise.reject(new Error('x')))
+const serves = (r: () => GitReview) => guarded(() => Promise.resolve(r()))
+const calls = () => fetchMock.mock.calls.length
+
+describe.each([
+  { name: 'github', serve: () => serves(() => review(1)), polls: true, auto: true },
+  { name: 'gitea', serve: () => serves(() => gitea(1)), polls: false, auto: false },
+  { name: 'not yet known', serve: fails, polls: false, auto: true },
+])('when it asks: $name', ({ serve, polls, auto }) => {
+  /** Mounted, first answer in; `next` counts the requests made since. */
+  const start = async () => {
+    serve()
+    const h = mount()
+    await settle()
+    const before = calls()
+    const go = async (p: P) => { h.rerender(p); await settle() }
+    return { ...h, go, next: () => calls() - before }
+  }
+
+  it('a new status of the same place', async () => {
+    const h = await start()
+    await h.go({ visible: true, status: status('2') })
+    expect(h.next()).toBe(auto ? 1 : 0)
+  })
+
+  it('the same place again after the list was dropped (the range was switched)', async () => {
+    const h = await start()
+    await h.go({ visible: true, status: undefined })
+    await h.go({ visible: true, status: status('2') })
+    expect(h.next()).toBe(auto ? 1 : 0)
+  })
+
+  it('another branch', async () => {
+    const h = await start()
+    await h.go({ visible: true, status: moved('2') })
+    expect(h.next()).toBe(1)
+  })
+
+  it('coming back to the front', async () => {
+    const h = await start()
+    await h.go({ visible: false, status: S1 })
+    await h.go({ visible: true, status: S1 })
+    expect(h.next()).toBe(1)
+  })
+
+  it('the refresh button: once, when the new status is in, however often it was pressed', async () => {
+    const h = await start()
+    h.result.current()
+    h.result.current()
+    await h.go({ visible: true, status: S1 })
+    expect(h.next()).toBe(0)
+    await h.go({ visible: true, status: status('2') })
+    expect(h.next()).toBe(1)
+    await h.go({ visible: true, status: status('3') })
+    expect(h.next()).toBe(auto ? 2 : 1)
+  })
+
+  it('running checks', async () => {
+    const h = await start()
+    await act(async () => { await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS) })
+    expect(h.next()).toBe(polls ? 1 : 0)
+    if (!polls) expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('a Gitea host', () => {
+  it('stays off after a request that failed', async () => {
+    serves(() => gitea())
+    const { result, rerender } = mount()
+    await settle()
+    fails()
+    result.current()
+    rerender({ visible: true, status: status('2') })
+    await settle()
+    expect(calls()).toBe(2)
+    rerender({ visible: true, status: status('3') })
+    await settle()
+    expect(calls()).toBe(2)
+  })
+
+  it('is remembered when another branch’s request fails and drops the old answer', async () => {
+    serves(() => gitea())
+    const { rerender } = mount()
+    await settle()
+    fails()
+    rerender({ visible: true, status: moved('2') })
+    await settle()
+    expect(readReview(KEY)?.review).toBeUndefined()
+    rerender({ visible: true, status: moved('3') })
+    await settle()
+    expect(calls()).toBe(2)
+  })
+
+  it('is forgotten with the key', async () => {
+    serves(() => gitea())
+    const { rerender } = mount()
+    await settle()
+    fails()
+    const key = changesKey('p2', 'h\0s')
+    rerender({ visible: true, status: S1, key })
+    await settle()
+    rerender({ visible: true, status: status('2'), key })
+    await settle()
+    expect(calls()).toBe(3)
+  })
+
+  it('a press waits for a list that arrives: a failed one leaves the status as it was', async () => {
+    serves(() => gitea())
+    const { result, rerender } = mount()
+    await settle()
+    result.current()
+    rerender({ visible: true, status: S1 })
+    await settle()
+    expect(calls()).toBe(1)
+    rerender({ visible: true, status: status('2') })
+    await settle()
+    expect(calls()).toBe(2)
+  })
+
+  it('is asked once when the tab comes back after an unmount', async () => {
+    serves(() => gitea())
+    const first = mount()
+    await settle()
+    first.unmount()
+    mount()
+    await settle()
+    expect(calls()).toBe(2)
+  })
+})
