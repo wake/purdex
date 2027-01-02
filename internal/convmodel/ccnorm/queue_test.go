@@ -117,7 +117,7 @@ func TestQueue_CapAndTextCut(t *testing.T) {
 
 func TestQueue_NonStringContentIsHeld(t *testing.T) {
 	n := norm(t, qop(1, "enqueue", with("content", []any{"x"})), qop(2, "enqueue"), qop(3, "bogus"))
-	if len(queuedOf(n)) != 0 || n.HiddenQueued() != 2 || n.Stats().Skipped["queue:content"] != 0 || n.Stats().Skipped["queue:op:bogus"] != 1 {
+	if len(queuedOf(n)) != 0 || n.HiddenQueued() != 0 || len(n.queue) != 2 || n.Stats().Skipped["queue:content"] != 0 || n.Stats().Skipped["queue:op:bogus"] != 1 {
 		t.Fatalf("queued %+v skipped %v", queuedOf(n), n.Stats().Skipped)
 	}
 }

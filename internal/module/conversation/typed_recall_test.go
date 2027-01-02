@@ -123,6 +123,16 @@ func TestRecall_HappyPathJoinsItemsAndClearsTheInput(t *testing.T) {
 	}
 }
 
+// Measured: Up leaves a contentless (peer) entry queued, so it does not stand in the way.
+func TestRecall_AContentlessEntryDoesNotBlock(t *testing.T) {
+	re := newRecallEnv(t, queueRow("enqueue", ""), queueRow("enqueue", "a"))
+	re.popped = "a"
+	re.ok(t, re.recall(""), "a")
+	if n := re.upCount(); n != 1 {
+		t.Fatalf("Up pressed %d times", n)
+	}
+}
+
 func TestRecall_NoOwnerIsRefusedWithoutKeys(t *testing.T) {
 	re := newRecallEnv(t, queueRow("enqueue", "a"))
 	re.owners.drop()
@@ -141,7 +151,6 @@ func TestRecall_RefusalsThatPressNothing(t *testing.T) {
 		{"empty", "nothing_queued", nil, ""},
 		{"peer", "recall_unsupported", []string{queueRow("enqueue", "a"), queueRow("enqueue", `<cross-session-message from="x">hi</cross-session-message>`)}, ""},
 		{"hidden system", "recall_unsupported", []string{queueRow("enqueue", "a"), queueRow("enqueue", "<task-notification>x</task-notification>")}, ""},
-		{"contentless enqueue", "recall_unsupported", []string{queueRow("enqueue", ""), queueRow("enqueue", "a")}, ""},
 		{"input not empty", "input_not_empty", []string{queueRow("enqueue", "a")}, "my draft"},
 	}
 	for _, c := range cases {

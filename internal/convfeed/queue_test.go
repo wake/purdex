@@ -72,13 +72,13 @@ func TestEntry_QueueCutChangeBumpsRevision(t *testing.T) {
 	}
 }
 
-// A contentless enqueue is held but never shown.
+// A contentless enqueue is neither shown nor counted as hidden.
 func TestEntry_ContentlessEnqueueIsHidden(t *testing.T) {
 	m := newMem(idle(1)...)
 	e := NewEntry(sidA)
 	m.Append(queueRow("enqueue", ""))
 	refresh(t, e, src(m, "f1", false))
-	if h := e.Header(); len(h.Queued) != 0 || h.HiddenQueued != 1 {
+	if h := e.Header(); len(h.Queued) != 0 || h.HiddenQueued != 0 {
 		t.Fatalf("queued %+v hidden %d", h.Queued, h.HiddenQueued)
 	}
 }
