@@ -21,6 +21,7 @@ interface Bounds {
 }
 
 const DEFAULTS = {
+  nextPageMs: 30_000,
   idleTimeoutMs: 5 * 60 * 1000,   // 5 minutes
   maxBackground: 3,
 }
@@ -283,6 +284,7 @@ export class BrowserViewManager {
     if (!entry) return
 
     entry.state = 'active'
+    entry.leftAt = undefined
     entry.lastActiveAt = Date.now()
     entry.view.webContents.backgroundThrottling = false
     this.clearTimer(paneId)
@@ -369,9 +371,10 @@ export class BrowserViewManager {
     this.clearTimer(paneId)
   }
 
+  /** Those that may be dropped: not one the next App page still has the time to ask for. */
   private backgroundOldestFirst(): ViewEntry[] {
     return Array.from(this.views.values())
-      .filter((e) => e.state === 'background')
+      .filter((e) => e.state === 'background' && Date.now() - (e.leftAt ?? -Infinity) >= DEFAULTS.nextPageMs)
       .sort((a, b) => a.lastActiveAt - b.lastActiveAt)
   }
 
@@ -390,12 +393,13 @@ export class BrowserViewManager {
     return getMetrics(this.views, this.snapshots)
   }
 
-  /**
-   * The App page that placed these is gone: the next one asks for what it shows, and finds the page as it was left. So none is
-   * dropped for the count here, where any of them may have been on show; the idle timer and the next `background` see to the rest.
-   */
+  /** The App page that placed these is gone: the next one asks for what it shows, and finds the page as it was left. */
   backgroundForWindow(win: BrowserWindow): void {
-    for (const entry of this.views.values()) if (entry.window === win && entry.state === 'active') this.deactivate(entry.paneId)
+    for (const entry of this.views.values()) {
+      if (entry.window !== win || entry.state !== 'active') continue
+      entry.leftAt = Date.now()
+      this.deactivate(entry.paneId)
+    }
   }
 
   cleanupForWindow(win: BrowserWindow): void {

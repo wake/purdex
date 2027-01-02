@@ -335,8 +335,27 @@ describe('BrowserViewManager', () => {
       expect(ids.filter((id) => m.getEntry(id))).toEqual(ids)
       for (const id of ids.slice(0, 4)) m.open(w, PAGE, id)
       expect(views()).toHaveLength(5)
+      vi.advanceTimersByTime(30_000) // what the next page did not ask for is no longer waited for
       for (const id of ids.slice(0, 3)) m.background(id)
       expect(ids.filter((id) => m.getEntry(id))).toHaveLength(4)
+    })
+
+    it('until the next page had its time, neither another window nor the memory check drops one; after it they do', async () => {
+      const m = await newManager()
+      const [w, other] = [win(), win()]
+      const ids = ['p1', 'p2', 'p3', 'p4']
+      for (const id of ids) m.open(w, PAGE, id)
+      m.open(other, PAGE, 'o1')
+      vi.advanceTimersByTime(29_000)
+      h.metrics = [{ pid: 1, memory: { workingSetSize: 600 * 1024 } }]
+      m.backgroundForWindow(w)
+      m.background('o1')
+      expect(ids.filter((id) => m.getEntry(id))).toEqual(ids)
+      m.open(other, PAGE, 'o1')
+      vi.advanceTimersByTime(1000) // the memory check
+      expect(ids.filter((id) => m.getEntry(id))).toEqual(ids)
+      vi.advanceTimersByTime(30_000) // the next one
+      expect(ids.filter((id) => m.getEntry(id))).toHaveLength(3)
     })
 
     it('gives the keyboard back to the App, and a second time does nothing', async () => {

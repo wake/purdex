@@ -25,6 +25,8 @@ export interface ViewEntry {
   pick: PagePick
   state: 'active' | 'background'
   lastActiveAt: number
+  /** When the App page that showed it went away; until the next one asks for it. */
+  leftAt?: number
   cleanupListeners?: () => void
   /** Set while the last main-frame load is a failed one; the view is hidden meanwhile. */
   error: LoadError | null
