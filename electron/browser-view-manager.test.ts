@@ -358,6 +358,17 @@ describe('BrowserViewManager', () => {
       expect(ids.filter((id) => m.getEntry(id))).toHaveLength(3)
     })
 
+    it('one the next page took back is like any other again: the count holds at once', async () => {
+      const m = await newManager()
+      const w = win()
+      const ids = ['p1', 'p2', 'p3', 'p4']
+      for (const id of ids) m.open(w, PAGE, id)
+      m.backgroundForWindow(w)
+      for (const id of ids) m.open(w, PAGE, id)
+      for (const id of ids) m.background(id)
+      expect(ids.filter((id) => m.getEntry(id))).toHaveLength(3)
+    })
+
     it('gives the keyboard back to the App, and a second time does nothing', async () => {
       const m = await newManager()
       const w = { ...(win() as object), isFocused: () => true } as never as { webContents: { focus: ReturnType<typeof vi.fn> } }
