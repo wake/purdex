@@ -37,19 +37,24 @@ func (m *Module) resolveClaudeOwner(w http.ResponseWriter, r *http.Request, td *
 // paneIsUnique is the pane-identity check. The Enter must go to the pane whose Claude Code process runs the mod that did the
 // fill, but the mod's owner stream carries no frame id or pid to compare (modevents.StreamInfo has only the stream, sid and
 // cwd), so the check is: exactly one live Claude Code pane has this session id, and it is the resolved owner's (409
-// ambiguous_pane / pane_mismatch otherwise). Used in both modes.
-func (m *Module) paneIsUnique(w http.ResponseWriter, r *http.Request, td *typedDeps, owner agent.PaneOwner) bool {
+// ambiguous_pane / pane_mismatch otherwise). Used in both modes. It returns the owner as this look saw it.
+func (m *Module) paneIsUnique(w http.ResponseWriter, r *http.Request, td *typedDeps, owner agent.PaneOwner) (agent.PaneOwner, bool) {
 	panes, err := td.panes.ConfirmedOwners(r.Context(), owner.SessionID)
 	switch {
 	case err != nil && len(panes) == 0:
 		fail(w, http.StatusServiceUnavailable, "owner_lookup_failed")
-		return false
+		return agent.PaneOwner{}, false
 	case len(panes) > 1:
 		refuse(w, http.StatusConflict, "ambiguous_pane")
-		return false
+		return agent.PaneOwner{}, false
 	case len(panes) == 0 || panes[0].TmuxPaneID != owner.TmuxPaneID:
 		refuse(w, http.StatusConflict, "pane_mismatch")
-		return false
+		return agent.PaneOwner{}, false
 	}
-	return true
+	return panes[0], true
+}
+
+// sameRun: the same agent process in the same directory, which is what a command list was asked for.
+func sameRun(a, b agent.PaneOwner) bool {
+	return a.FrameID == b.FrameID && a.PID == b.PID && a.ProcessStartTime == b.ProcessStartTime && a.Cwd == b.Cwd
 }

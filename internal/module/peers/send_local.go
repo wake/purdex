@@ -38,7 +38,8 @@ import (
 //   - mode is the caller's declared mode, which for a local delivery is also
 //     the effective one (nothing negotiates it; there is no peer to answer).
 //   - originInbox and originAddress are the SENDER's socket and display
-//     address: the reply route and the name the receiving agent reads. They
+//     address: the reply route ("" for a worker, answered at its address)
+//     and the name the receiving agent reads. They
 //     are not on the wire types — from.Address is the sender's ref — so they
 //     travel separately.
 //   - targetInbox is the receiving session's socket, targetHostID keys the
@@ -152,7 +153,7 @@ func (m *Module) deliverLocal(
 	})
 }
 
-// replyFrom is the wrapper's from attribute: the sender's socket, or "" for a notice with no reply address.
+// replyFrom is the wrapper's from attribute: the sender's socket, or "" when the frame offers none (a notice, a worker).
 func replyFrom(originInbox string) string {
 	if originInbox == "" {
 		return ""

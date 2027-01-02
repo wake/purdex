@@ -132,6 +132,7 @@ CREATE INDEX IF NOT EXISTS peer_names_ref ON peer_names(ref);
 - **送訊頻率**：沿用本機的「同一對每分鐘 30 則」，超過回 429 `rate_limited`。兩邊都只認 session id，不認行程：worker 每一輪都是新行程，認行程的話兩個 worker 互相回覆永遠不會被擋。
 - **daemon 自己的通知不送進執行體**：經行程內送訊（`peers.sender`、`peers.self-notice-sender`）的都是 team、改名、守門員這類通知，遇到執行體列回 409 `not_deliverable`，不喚醒 worker。
 - **能不能重送寫在 detail 裡**：`pdx msg send` 原樣印出，例如 `turn_failed_to_launch (no_inbox), turn …: the message did not reach the worker; it is safe to send it again`。答覆之後才知道的結果，用 `pdx msg log` 看，文字相同。
+- **worker 寄出的訊息不帶它行程的收訊口**：寄給同機對話時，信箱開著而且 `delivery` 是 `native`，frame 的 `from` 就是空的，寄件者名稱是 worker 的 pdx 地址加 ref（`<host>/<name> [<ref>]`），對方把它整串加引號用 `pdx msg send` 回覆，走信箱。帶 ref 是因為睡著的 worker 名稱可能被別的對話取走。那個收訊口只屬於這一輪的行程，直接寫會繞過信箱，那一輪結束就寄丟。信箱沒開或不是 `native` 時照舊帶著，因為那是唯一回得去的路。清單讀不到時，可能是 worker 的寄件者（§4.1）同樣處理。
 - 不設額度（U2）；每則一個 turn、不合併（U3，Nexen 預設行為）；Nexen 的 `max_pending` 是唯一上限。
 
 ## 5. 跨主機

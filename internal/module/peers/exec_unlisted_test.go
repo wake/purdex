@@ -23,16 +23,20 @@ func unlistedEnv(t *testing.T, entrypoint string) (*sendEnv, *fakeExecPeers, *lo
 	t.Helper()
 	s := newSendEnv(t, envOpts{})
 	p := s.addLocalPeer(localPeerName, localPeerSessionID, localPeerPID)
+	s.registerWithEntrypoint(p, entrypoint)
+	f := &fakeExecPeers{err: errors.New("the list timed out")}
+	s.withExecutions(f)
+	return s, f, p, ipeers.SendRequest{To: localAlias + "/" + ipeers.RefID(localPeerSessionID), Text: "made-up text", OriginInbox: s.targetSock}
+}
+
+func (s *sendEnv) registerWithEntrypoint(p *localPeer, entrypoint string) {
 	field := ""
 	if entrypoint != "" {
 		field = `,"kind":"interactive","entrypoint":"` + entrypoint + `"`
 	}
 	pid := strconv.Itoa(localPeerPID)
-	writeRegistryFixture(t, s.regDir, pid+".json", `{"pid":`+pid+`,"sessionId":"`+localPeerSessionID+`","cwd":"/w2","procStart":"`+targetProcStart+
+	writeRegistryFixture(s.t, s.regDir, pid+".json", `{"pid":`+pid+`,"sessionId":"`+localPeerSessionID+`","cwd":"/w2","procStart":"`+targetProcStart+
 		`","version":"2.1.270","messagingSocketPath":"`+p.sock+`","name":"`+localPeerName+`","status":"idle"`+field+`}`)
-	f := &fakeExecPeers{err: errors.New("the list timed out")}
-	s.withExecutions(f)
-	return s, f, p, ipeers.SendRequest{To: localAlias + "/" + ipeers.RefID(localPeerSessionID), Text: "made-up text", OriginInbox: s.targetSock}
 }
 
 func TestSend_PossibleWorkerIsNotWrittenToWhileUnlisted(t *testing.T) {

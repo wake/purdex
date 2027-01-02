@@ -1,16 +1,8 @@
-package main
-
-// CLI address rendering: how one (address, ref) pair is shown to a person.
-//
-// It sits in a file of its own because it has two callers on two different
-// commands — the `pdx peers` table (peers.go) and `pdx msg`'s ambiguity
-// refusal (msg.go) — and keeping it in either one made the other depend on a
-// command file it has nothing else to do with. Rendering an address is not
-// peers-table work; the table is just one of the things that does it.
+package peers
 
 import "strings"
 
-// addressWithRef renders an address for a human: "<host>/<name> [<ref>]".
+// AddressWithRef renders an address for a human: "<host>/<name> [<ref>]".
 //
 // The ref prints without its leading underscore — the bracket already
 // separates it — and prints on EVERY row rather than only ambiguous ones: a
@@ -23,11 +15,12 @@ import "strings"
 // different identifiers.
 //
 // It is one function rather than a rule written at each call site because
-// `pdx peers` and `pdx msg`'s ambiguity refusal must render the same
+// `pdx peers`, `pdx msg`'s ambiguity refusal and the name on a worker's
+// message (which is where it is answered) must render the same
 // (address, ref) identically: the string copied out of a refusal is the
 // string the table showed. Restating the rule reproduces its first arm and
 // loses the second, which is exactly the case a name collision hits.
-func addressWithRef(address, ref string) string {
+func AddressWithRef(address, ref string) string {
 	if ref == "" || strings.HasSuffix(address, "/"+ref) {
 		return address
 	}
