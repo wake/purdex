@@ -7,6 +7,7 @@ import { terminalAdapter } from './terminal-adapter'
 import type { SubmitTarget, SendPort } from './send'
 import { pinnedHostFetch } from '../host-api'
 import { outcomeMessage, type SendOutcome } from './send'
+import { useNexHostStore } from '../../stores/useNexHostStore'
 
 vi.mock('../host-api', () => ({ pinnedHostFetch: vi.fn(), agentUploadToPath: vi.fn() }))
 
@@ -113,7 +114,10 @@ describe('the terminal\'s target', () => {
   beforeEach(() => {
     target = { code: 'c1', instance: 'i1' }
     vi.mocked(pinnedHostFetch).mockResolvedValue(new Response(JSON.stringify({ outcome: 'handed' })))
+    // A daemon KNOWN not to declare `sessions.named_owner.v1`: only there does `expected_session_id` say the queue asked for the same session (#4635).
+    useNexHostStore.setState({ byHost: { h: { daemonCapabilities: [] } } } as never)
   })
+  afterEach(() => { useNexHostStore.setState({ byHost: {} }) })
   const port = () => terminalAdapter('h', 's', 'c1', () => target).port()
   const sent = () => {
     const [, path, init] = vi.mocked(pinnedHostFetch).mock.calls[0]

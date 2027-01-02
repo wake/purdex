@@ -4,6 +4,7 @@ import { SendQueue, UNDO_MS, clearAllSendQueues, sendQueueFor, releaseSendQueues
 import { typedSendPort, type SendOutcome } from './send'
 import { actionsOf } from './send-refusal'
 import { conversationOf, departedOf } from './send-queue-departed'
+import { useNexHostStore } from '../../stores/useNexHostStore'
 
 const fetchMock = vi.hoisted(() => vi.fn())
 vi.mock('../host-api', () => ({ pinnedHostFetch: fetchMock }))
@@ -17,8 +18,9 @@ const paths = () => fetchMock.mock.calls.map((c) => c[1] as string)
 const bodyOf = (i: number) => JSON.parse(fetchMock.mock.calls[i][2].body)
 const tick = (ms = UNDO_MS) => vi.advanceTimersByTimeAsync(ms)
 
-beforeEach(() => { vi.useFakeTimers(); fetchMock.mockReset() })
-afterEach(() => { vi.useRealTimers(); clearAllSendQueues() })
+// A daemon KNOWN not to declare `sessions.named_owner.v1`: only there does `expected_session_id` still say a caller asked for the same session (#4635).
+beforeEach(() => { vi.useFakeTimers(); fetchMock.mockReset(); useNexHostStore.setState({ byHost: { h: { daemonCapabilities: [] } } } as never) })
+afterEach(() => { vi.useRealTimers(); clearAllSendQueues(); useNexHostStore.setState({ byHost: {} }) })
 
 async function refusedOnce(reason = 'input_not_empty', over: object = { input: INPUT }) {
   fetchMock.mockImplementation(answer(409, refusedBody(reason, over)))

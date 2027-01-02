@@ -3,6 +3,7 @@ import en from '../../locales/en.json'
 import zhTW from '../../locales/zh-TW.json'
 import { DestructiveGuard, SUBMIT_TIMEOUT_MS, interruptMessage, interruptSession, outcomeMessage, submitTyped, typedSendPort, mayHaveRun } from './send'
 import { isDestructive, normalizePrompt, planSend } from './send-plan'
+import { useNexHostStore } from '../../stores/useNexHostStore'
 
 const fetchMock = vi.hoisted(() => vi.fn())
 vi.mock('../host-api', () => ({ pinnedHostFetch: fetchMock }))
@@ -277,12 +278,15 @@ describe('submitTyped (POST /api/sessions/{code}/submit)', () => {
 
 describe('typedSendPort', () => {
   it('names the conversation only when asked to (sameSession)', async () => {
+    // A daemon KNOWN not to declare `sessions.named_owner.v1`: only there does `expected_session_id` still say a caller asked for the same session (#4635).
+    useNexHostStore.setState({ byHost: { h: { daemonCapabilities: [] } } } as never)
     fetchMock.mockImplementation(() => json(200, { outcome: 'handed', mode: 'fill' }))
     const port = typedSendPort('h', SID, () => ({ code: 'dev001', instance: 'g' }))
     await port.submit('a', 'c1')
     await port.submit('a', 'c2', { sameSession: true })
     expect(JSON.parse(fetchMock.mock.calls[0][2].body)).not.toHaveProperty('expected_session_id')
     expect(JSON.parse(fetchMock.mock.calls[1][2].body).expected_session_id).toBe(SID)
+    useNexHostStore.setState({ byHost: {} })
   })
 
   it('a refusal of owner_changed has its own words', () => {
