@@ -19,6 +19,7 @@ type fakeExecPeers struct {
 	rows    []execpeers.Row
 	err     error
 	mailbox bool
+	prompt  bool // the engine wraps peer messages in a prompt
 
 	send func(execpeers.PeerSend) (execpeers.PeerSendResult, error) // nil ⇒ delivered as turn T1
 	mu   sync.Mutex
@@ -27,6 +28,7 @@ type fakeExecPeers struct {
 
 func (f *fakeExecPeers) Rows(context.Context) ([]execpeers.Row, error) { return f.rows, f.err }
 func (f *fakeExecPeers) MailboxEnabled() bool                          { return f.mailbox }
+func (f *fakeExecPeers) MailboxNative() bool                           { return !f.prompt }
 func (f *fakeExecPeers) Send(_ context.Context, _ string, p execpeers.PeerSend) (execpeers.PeerSendResult, error) {
 	f.mu.Lock()
 	f.sent = append(f.sent, p)

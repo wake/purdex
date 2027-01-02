@@ -38,7 +38,7 @@ func oneRowOf(t *testing.T, recs []PeerRecord, sid string) PeerRecord {
 // addressed by the conversation's virtual name like any other conversation.
 func TestBuild_ExecutionRows_IdleAndRunning(t *testing.T) {
 	in := BuildInput{
-		HostID: "mlab:abc", Alias: "mlab", MailboxEnabled: true,
+		HostID: "mlab:abc", Alias: "mlab", MailboxEnabled: true, MailboxNative: true,
 		Executions: []execpeers.Row{
 			{ExecutionID: "E1", SessionID: exSidA, Cwd: "/work/a", State: "idle", Title: "alpha"},
 			{ExecutionID: "E2", SessionID: exSidB, Cwd: "/work/b", State: "running", PID: 222},
@@ -79,6 +79,21 @@ func TestBuild_ExecutionRows_MailboxOff(t *testing.T) {
 	r := oneRowOf(t, got, exSidA)
 	if r.RowKind != RowKindExecution || r.Deliverable || r.Reason != ReasonMailboxDisabled {
 		t.Errorf("row = kind %q deliverable %v reason %q", r.RowKind, r.Deliverable, r.Reason)
+	}
+}
+
+// A mailbox that would wrap the message in a prompt takes none. Off comes
+// first: that is the switch to look at.
+func TestBuild_ExecutionRows_MailboxNotNative(t *testing.T) {
+	for _, tc := range []struct {
+		enabled, native bool
+		want            string
+	}{{true, false, ReasonMailboxNotNative}, {false, true, ReasonMailboxDisabled}, {false, false, ReasonMailboxDisabled}, {true, true, ""}} {
+		got := Build(BuildInput{Alias: "mlab", MailboxEnabled: tc.enabled, MailboxNative: tc.native,
+			Executions: []execpeers.Row{{ExecutionID: "E1", SessionID: exSidA, State: "idle"}}})
+		if r := oneRowOf(t, got, exSidA); r.Deliverable != (tc.want == "") || r.Reason != tc.want {
+			t.Errorf("enabled %v native %v: deliverable %v reason %q, want %q", tc.enabled, tc.native, r.Deliverable, r.Reason, tc.want)
+		}
 	}
 }
 
