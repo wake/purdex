@@ -98,20 +98,20 @@ CREATE INDEX IF NOT EXISTS peer_names_ref ON peer_names(ref);
 | Nexen 欄位 | 來源 |
 |---|---|
 | `from_name` | 寄件者的虛擬地址（`mlab/purdex-54-k3`；沒配名時 `mlab/_k3m9qz`） |
-| `reply_to` | 同上 |
+| `reply_to` | 同上；超過 Nexen 的 128 bytes 時改用 `<alias>/_<ref>` |
 | `from_mode` | 寄件端宣告：`bypass` → `bypass`，其他 → `prompting` |
 | `msg_id` | pdx 這則的 msg_id（UUID，符合 shell word） |
 | `text` | 原文 |
 
-- 結果對應：`delivered` → `delivered`；`queued` → **新的結果值 `queued`**（CLI 顯示 `sent … → <address> (queued, …)`）。
+- 結果對應：`delivered` → `delivered`；`queued` → **新的結果值 `queued`**（CLI 顯示 `sent … → <address> (queued, …)`）。`queued` 只表示信箱收下了；之後 worker 結束而沒讀到時，稽核不會更新。
 - **能不能重送**只看訊息有沒有交給行程：回錯誤＝沒有交出去，可以再送；`delivery_uncertain`＝可能已經送到，不要重送。
 - **以那一輪的紀錄為準**：Nexen v0.28.0 的答案有幾處和實際不符，所以回 `delivered`、或錯誤帶 turn id、或遇到沒列出的錯誤時，用 `msg_id` 讀一次那一輪（只讀一次，不輪詢）：
-  - 已撤回，或結束了而沒有行程編號 ⇒ 沒有交出去，回錯誤。例外是 `detail` 以 `provider handshake` 開頭：包在 prompt 裡的訊息在這之前就寫進 stdin 了 ⇒ `delivery_uncertain`（`handshake_failed`）。
+  - 已撤回，或結束了而沒有行程編號 ⇒ 沒有交出去，回錯誤。例外是 `detail` 以 `provider handshake` 開頭：包在 prompt 裡的訊息在這之前就寫進 stdin 了 ⇒ `delivery_uncertain`（`handshake_failed`）。`starting provider: adapter: writing input to stdin` 開頭也是例外：寫到一半才失敗 ⇒ `delivery_uncertain`（`input_write_failed`）。
   - `detail` 以 `peer native delivery:` 開頭而有行程編號 ⇒ `delivery_uncertain`，附原因代碼（`held`、`not_started`…）。
   - 只被另一個呼叫認領、還沒有行程 ⇒ `delivery_uncertain`。
   - 讀不到：Nexen 回 `delivered` 時照它的答案；回錯誤時 `delivery_uncertain`。
   - 那一輪跑完才發現沒有我們的 `msg_id`（`unconfirmed`）時通常已經答覆過了，看不到。
-- 等待：投遞正常 0.5～2 秒，最壞約 62 秒。daemon 最多等 15 秒就答覆寄件者 `delivery_uncertain`，投遞在背景跑完（上限 75 秒，關機時結束），最後結果補進稽核紀錄。不自動重送。
+- 等待：投遞正常 0.5～2 秒，最壞約 62 秒。daemon 最多等 15 秒（前面的步驟用掉太多時更短，總共不超過 `SenderWorstCase`）就答覆寄件者 `delivery_uncertain`，投遞在背景跑完（上限 75 秒，關機時結束），最後結果補進稽核紀錄。不自動重送。
 - 錯誤對應（in-process 呼叫拿到的是 Nexen 的 error 值，依 `errors.Is` 判斷；detail 的代碼是 Purdex 自己定的固定字串，名稱比照 Nexen HTTP 碼）：
 
 | Nexen 錯誤 | HTTP | pdx 碼 | detail |
@@ -127,6 +127,9 @@ CREATE INDEX IF NOT EXISTS peer_names_ref ON peer_names(ref);
 
 - 稽核：照現行 `peer_messages` 寫 `out` 列與結果；Nexen 回的 turn id（成功或上表最後兩列）寫進既有的 `native_msg_id` 欄。
 - **自己送自己**：寄件 origin 的 session id 等於目標執行體的 session id ⇒ 400 `self_target`。
+- **送訊頻率**：沿用本機的「同一對每分鐘 30 則」，超過回 429 `rate_limited`。兩邊都只認 session id，不認行程：worker 每一輪都是新行程，認行程的話兩個 worker 互相回覆永遠不會被擋。
+- **daemon 自己的通知不送進執行體**：經行程內送訊（`peers.sender`、`peers.self-notice-sender`）的都是 team、改名、守門員這類通知，遇到執行體列回 409 `not_deliverable`，不喚醒 worker。
+- **能不能重送寫在 detail 裡**：`pdx msg send` 原樣印出，例如 `turn_failed_to_launch (no_inbox), turn …: the message did not reach the worker; it is safe to send it again`。答覆之後才知道的結果，用 `pdx msg log` 看，文字相同。
 - 不設額度（U2）；每則一個 turn、不合併（U3，Nexen 預設行為）；Nexen 的 `max_pending` 是唯一上限。
 
 ## 5. 跨主機

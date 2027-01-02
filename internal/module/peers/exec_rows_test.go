@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
 	"testing"
 
 	ipeers "github.com/wake/purdex/internal/peers"
@@ -18,12 +19,28 @@ type fakeExecPeers struct {
 	rows    []execpeers.Row
 	err     error
 	mailbox bool
+
+	send func(execpeers.PeerSend) (execpeers.PeerSendResult, error) // nil ⇒ delivered as turn T1
+	mu   sync.Mutex
+	sent []execpeers.PeerSend
 }
 
 func (f *fakeExecPeers) Rows(context.Context) ([]execpeers.Row, error) { return f.rows, f.err }
 func (f *fakeExecPeers) MailboxEnabled() bool                          { return f.mailbox }
-func (f *fakeExecPeers) Send(context.Context, string, execpeers.PeerSend) (execpeers.PeerSendResult, error) {
-	return execpeers.PeerSendResult{}, errors.New("not used in P4a")
+func (f *fakeExecPeers) Send(_ context.Context, _ string, p execpeers.PeerSend) (execpeers.PeerSendResult, error) {
+	f.mu.Lock()
+	f.sent = append(f.sent, p)
+	f.mu.Unlock()
+	if f.send != nil {
+		return f.send(p)
+	}
+	return execpeers.PeerSendResult{TurnID: "T1", Delivery: execpeers.DeliveryDelivered}, nil
+}
+
+func (f *fakeExecPeers) sends() []execpeers.PeerSend {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]execpeers.PeerSend(nil), f.sent...)
 }
 
 func (s *sendEnv) withExecutions(f *fakeExecPeers) {
@@ -60,12 +77,12 @@ func TestLocalEnvelope_ExecutionRows(t *testing.T) {
 	if !ok || r.RowKind != ipeers.RowKindExecution || r.Name != want || r.Address != localAlias+"/"+want {
 		t.Fatalf("execution row = %+v (found %v), want named %q", r, ok, want)
 	}
-	if r.Reason != ipeers.ReasonMailboxNotWired {
-		t.Errorf("reason = %q", r.Reason)
+	if !r.Deliverable || r.Reason != "" {
+		t.Errorf("deliverable/reason = %v/%q, want true", r.Deliverable, r.Reason)
 	}
 
 	f.mailbox = false
-	if r, ok := execRowIn(s.local(), "E1"); !ok || r.Reason != ipeers.ReasonMailboxDisabled || r.Name != want {
+	if r, ok := execRowIn(s.local(), "E1"); !ok || r.Deliverable || r.Reason != ipeers.ReasonMailboxDisabled || r.Name != want {
 		t.Errorf("mailbox off: row = %+v (found %v)", r, ok)
 	}
 }
@@ -83,19 +100,6 @@ func TestSend_ExecutionsUnavailableMissIsNotReady(t *testing.T) {
 	req.To = localAlias + "/nobody-x1"
 	if rr := s.send(adminCtx(), req); rr.Code != http.StatusServiceUnavailable || decodeAPIError(t, rr).Error != ipeers.ErrNotReady {
 		t.Errorf("miss = %d %s, want 503 not_ready", rr.Code, rr.Body.String())
-	}
-}
-
-// P4a resolves an execution but delivers nothing to it: not_deliverable,
-// with the row's reason, and nothing reaches any socket.
-func TestSend_ExecutionRowIsNotDeliverableYet(t *testing.T) {
-	s := newSendEnv(t, envOpts{})
-	s.withExecutions(&fakeExecPeers{mailbox: true, rows: []execpeers.Row{{ExecutionID: "E1", SessionID: execSessionID, Cwd: "/work/app", State: "idle"}}})
-	req := s.localSendReq()
-	req.To = localAlias + "/" + vname(t, "app", execSessionID)
-	rr := s.send(adminCtx(), req)
-	if e := decodeAPIError(t, rr); rr.Code != http.StatusConflict || e.Error != ipeers.ErrNotDeliverable || e.Detail != ipeers.ReasonMailboxNotWired {
-		t.Errorf("send = %d %+v, want 409 not_deliverable %s", rr.Code, e, ipeers.ReasonMailboxNotWired)
 	}
 }
 

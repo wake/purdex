@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/wake/purdex/internal/config"
 	"github.com/wake/purdex/internal/middleware"
@@ -260,6 +261,8 @@ func wireFromRecord(hostID string, rec ipeers.PeerRecord, declaredMode string) i
 // whose every outcome is recorded.
 func (m *Module) handleSend(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+
+	started := time.Now()
 
 	// 1. Admin only (the auth layer's HostRoutePolicy already refuses a host
 	// principal here; enforced again in depth).
@@ -522,6 +525,13 @@ func (m *Module) handleSend(w http.ResponseWriter, r *http.Request) {
 		refuseUnaudited(http.StatusConflict, ipeers.ErrNotDeliverable, reason)
 		return
 	}
+	// A worker on this host is reached through its mailbox (send_execution.go). Waking one costs a turn, which a notice of the daemon's
+	// own is not worth, and a worker could not act on it.
+	toExecution := isLocal && target.RowKind == ipeers.RowKindExecution
+	if toExecution && isInProcess(r.Context()) {
+		refuseUnaudited(http.StatusConflict, ipeers.ErrNotDeliverable, "a notice from the daemon does not wake a worker")
+		return
+	}
 	// Sending to yourself (spec §4.5). Refused rather than delivered because
 	// the frame would arrive labelled as being from its own receiver, with
 	// that receiver's own socket as the reply address, and a native reply
@@ -570,7 +580,9 @@ func (m *Module) handleSend(w http.ResponseWriter, r *http.Request) {
 	// attempt (a reused id would be refused as a duplicate by the
 	// receiver), recorded before anything leaves this host.
 	dreq := ipeers.DeliverRequest{MsgID: m.newMsgID(), From: from, To: to, Text: req.Text}
-	if err := dreq.Validate(); err != nil {
+	// The mailbox has its own field rules, and an idle execution has no
+	// process for To to name.
+	if err := dreq.Validate(); err != nil && !toExecution {
 		refuseUnaudited(http.StatusBadRequest, ipeers.ValidationCode(err), "outbound request invalid: "+boundRemote(err.Error(), entry.Token))
 		return
 	}
@@ -597,6 +609,13 @@ func (m *Module) handleSend(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		m.logf("peers: send %s to %q: audit insert: %v", msgID, targetAlias, err)
 		writeWireError(w, http.StatusServiceUnavailable, ipeers.APIError{Error: ipeers.ErrAuditUnavailable, Detail: "audit insert failed"})
+		return
+	}
+
+	if toExecution {
+		m.sendExecution(w, r, started, id, dreq, target.ExecutionID, origin.Address, ipeers.SendResponse{
+			MsgID: msgID, ToHostID: targetHostID, ToAddress: toAddress, To: to, EffectiveMode: mode,
+		})
 		return
 	}
 
