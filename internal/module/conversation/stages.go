@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wake/purdex/internal/convmodel/ccnorm"
 	"github.com/wake/purdex/internal/promptq"
@@ -414,10 +415,15 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 		}
 	}
 	consumed := make([]bool, len(qs))
-	// stamped: a row with no time is not taken (a left text's row must be shown to be from its fill on)
+	// stamped: a row with no time is not taken (a left text's row must be shown to be from its fill on).
+	// Only a row at the header's cap was cut: one under it is a whole message, which the cut form of a longer text could equal.
 	take := func(text string, at, minAt, maxAt int64, stamped bool) int {
 		for i, q := range qs {
-			if !consumed[i] && normText(q.Text) == text && (at < 0 || q.At == at) && (q.At >= minAt || q.At == 0 && !stamped) && q.At <= maxAt {
+			want := text
+			if utf8.RuneCountInString(q.Text) >= ccnorm.MaxQueuedText {
+				want = ccnorm.ShownQueued(text)
+			}
+			if !consumed[i] && normText(q.Text) == normText(want) && (at < 0 || q.At == at) && (q.At >= minAt || q.At == 0 && !stamped) && q.At <= maxAt {
 				return i
 			}
 		}
@@ -430,7 +436,7 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 		if r.stage != stageQueued || r.claim == nil || r.text == "" {
 			continue
 		}
-		if i := take(normText(ccnorm.ShownQueued(r.text)), r.claim.at, 0, math.MaxInt64, false); i >= 0 {
+		if i := take(r.text, r.claim.at, 0, math.MaxInt64, false); i >= 0 {
 			consumed[i] = true
 		} else if !s.lossy {
 			left = append(left, r)
@@ -469,7 +475,7 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 		if !r.enterAt.IsZero() {
 			maxAt = r.enterAt.Add(stageEnterRowMax).UnixMilli()
 		}
-		if i := take(normText(ccnorm.ShownQueued(r.text)), -1, r.floor(), maxAt, !r.leftFrom.IsZero()); i >= 0 {
+		if i := take(r.text, -1, r.floor(), maxAt, !r.leftFrom.IsZero()); i >= 0 {
 			consumed[i] = true
 			r.claim = &stageClaim{at: qs[i].At}
 			r.queueAt = qs[i].At
