@@ -1,6 +1,7 @@
 package git
 
 import (
+	"net/url"
 	"regexp"
 	"strings"
 	"unicode"
@@ -50,10 +51,13 @@ func clean(s string, maxBytes, maxLines int) (out string, cut bool) {
 	return b.String(), false
 }
 
-// cleanURL keeps a link only when it is https, short, and clean as it came; anything else is "".
+// cleanURL keeps a link only when it is https, short, clean as it came, and without credentials; anything else is "".
 func cleanURL(s string) string {
-	if c, cut := clean(s, maxURL, 1); !cut && c == s && strings.HasPrefix(s, "https://") {
-		return s
+	if c, cut := clean(s, maxURL, 1); cut || c != s || !strings.HasPrefix(s, "https://") {
+		return ""
 	}
-	return ""
+	if u, err := url.Parse(s); err != nil || u.User != nil || u.Hostname() == "" { // a browser reads a host out of https:///
+		return ""
+	}
+	return s
 }
