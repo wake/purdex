@@ -81,8 +81,11 @@ export function settleDeparted(conversation: string, ev: LostEvidence): void {
   if (d) settleLeft(d, ev)
 }
 
-/** `settleDeparted` on any `Departed`: the copy of a window still open settles by the same rules. */
-export function settleLeft(d: Departed, ev: LostEvidence): void {
+/**
+ * `settleDeparted` on any `Departed`. `stillOpen`: the copy of a window still open, where a `failed` settles nothing: that window tries a busy one again
+ * under an id the copy does not have.
+ */
+export function settleLeft(d: Departed, ev: LostEvidence, stillOpen = false): void {
   d.entries = d.entries.filter((e) => {
     const item = ev.items.find((i): i is UserItem => i.type === 'user' && e.ids.includes((i as UserItem).client_msg_id ?? ''))
     const read = e.ids.map((id) => ev.stages[id]).find((s) => s?.stage === 'read')
@@ -92,7 +95,7 @@ export function settleLeft(d: Departed, ev: LostEvidence): void {
     const id = [...e.ids].reverse().find((i) => ev.stages[i])
     if (id === undefined) return true
     const s = ev.stages[id]
-    if (s.stage === 'failed') return id !== e.ids[e.ids.length - 1] // an older id's `failed/busy` says nothing of the try after it
+    if (s.stage === 'failed') return stillOpen || id !== e.ids[e.ids.length - 1] // an older id's `failed/busy` says nothing of the try after it
     e.stage = { ...s, entered_at: s.entered_at ?? e.lost?.from ?? e.stage?.entered_at } // a stage with no Enter time keeps the start it had
     e.lost = undefined // the daemon speaks of it: its start, not the one the App kept
     if (e.state === 'failed') e.state = 'maybe' // `failed` was the App's own verdict

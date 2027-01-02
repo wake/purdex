@@ -413,7 +413,7 @@ export class SendQueue {
     // only on a live link: the stages held otherwise are an old connection's
     if (scope !== undefined && this.evidence.live) {
       settleDeparted(scope, this.evidence)
-      if (open) settleLeft(open, this.evidence)
+      if (open) settleLeft(open, this.evidence, true)
     }
     const gone = scope === undefined ? undefined : departedOf(scope)
     // until the stored messages are read, who else may own an item or a row is not known: nothing is concluded, a row seen is still noted

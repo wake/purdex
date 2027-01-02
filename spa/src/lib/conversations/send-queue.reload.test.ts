@@ -209,6 +209,19 @@ describe('what is read back', () => {
     expect(main.put.mock.calls.flatMap((c) => c[2].entries.map((e) => e.id))).not.toContain('a')
   })
 
+  it('a `failed` does not settle the copy of a window still open: that window tries again under an id the copy lacks', async () => {
+    seed(held([heldEntry('a')]), 'win')
+    main.live.add('win')
+    const p = openPage()
+    p.see({})
+    await flush()
+    const b = await lostB(p)
+    p.q.reconcile([late()])
+    p.see(byId(st('a', 'failed', { reason: 'busy' })), { items: [late()] })
+    await flush()
+    expect(ids(p)).toEqual([b])
+  })
+
   it('`adopted` names only the gone parts of this read, until a write that says so', async () => {
     seed(held([heldEntry('a')]))
     seed(held([heldEntry('w')]), 'win')
