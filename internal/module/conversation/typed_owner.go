@@ -2,18 +2,32 @@ package conversation
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/wake/purdex/internal/module/agent"
 )
 
-// resolveClaudeOwner finds the Claude Code frame that owns the tmux session; it answers the refusal itself when there is none.
-func (m *Module) resolveClaudeOwner(w http.ResponseWriter, r *http.Request, td *typedDeps, code string) (agent.PaneOwner, bool) {
-	owner, found, err := td.owners.ResolveSessionOwner(r.Context(), code)
-	switch {
-	case err != nil:
+// resolveClaudeOwner picks the Claude Code frame the request goes to; it answers the refusal itself when there is none.
+// named (the caller's expected_session_id) takes that conversation's owner, however new the others are; without it the most
+// recently seen agent of the tmux session owns it.
+func (m *Module) resolveClaudeOwner(w http.ResponseWriter, r *http.Request, td *typedDeps, code, named string) (agent.PaneOwner, bool) {
+	var owner agent.PaneOwner
+	owners, err := td.owners.SessionOwners(r.Context(), code)
+	if err != nil {
 		fail(w, http.StatusServiceUnavailable, "owner_lookup_failed")
 		return owner, false
-	case !found || owner.AgentType != "cc" || owner.SessionID == "" || owner.TmuxPaneID == "":
+	}
+	if named != "" {
+		i := slices.IndexFunc(owners, func(o agent.PaneOwner) bool { return o.SessionID == named && o.AgentType == "cc" })
+		if i < 0 {
+			refuse(w, http.StatusConflict, "owner_changed")
+			return owner, false
+		}
+		owner = owners[i]
+	} else if len(owners) > 0 {
+		owner = owners[0]
+	}
+	if owner.AgentType != "cc" || owner.SessionID == "" || owner.TmuxPaneID == "" {
 		refuse(w, http.StatusConflict, "not_claude")
 		return owner, false
 	}

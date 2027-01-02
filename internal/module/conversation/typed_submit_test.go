@@ -234,8 +234,11 @@ type tResolver struct {
 	owner agent.PaneOwner
 }
 
-func (r tResolver) ResolveSessionOwner(context.Context, string) (agent.PaneOwner, bool, error) {
-	return r.owner, r.found, nil
+func (r tResolver) SessionOwners(context.Context, string) ([]agent.PaneOwner, error) {
+	if !r.found {
+		return nil, nil
+	}
+	return []agent.PaneOwner{r.owner}, nil
 }
 
 // tFlip answers `first` once, then `then` for ever (the owner moved while the request waited for the locks).
@@ -245,14 +248,14 @@ type tFlip struct {
 	n           int
 }
 
-func (r *tFlip) ResolveSessionOwner(context.Context, string) (agent.PaneOwner, bool, error) {
+func (r *tFlip) SessionOwners(context.Context, string) ([]agent.PaneOwner, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.n++
 	if r.n == 1 {
-		return r.first, true, nil
+		return []agent.PaneOwner{r.first}, nil
 	}
-	return r.then, true, nil
+	return []agent.PaneOwner{r.then}, nil
 }
 
 // tPanes is the confirmed live panes of the session (the identity check).
@@ -270,7 +273,7 @@ func (p *tPanes) ConfirmedOwners(context.Context, string) ([]agent.PaneOwner, er
 	return p.panes, p.err
 }
 
-var tOwner = agent.PaneOwner{SessionID: sid, FrameID: "f1", TmuxPaneID: "%5", AgentType: "cc", Status: "idle"}
+var tOwner = agent.PaneOwner{SessionID: sid, FrameID: "f1", TmuxPaneID: "%5", AgentType: "cc", Status: "idle", PID: 100}
 
 type tenv struct {
 	*env
@@ -280,6 +283,7 @@ type tenv struct {
 	keys   *tKeys
 	light  *tLight
 	panes  *tPanes
+	front  *tFront
 	skew   *atomic.Int64 // added to the queue's clock, to age rows into tombstones
 }
 
@@ -291,8 +295,8 @@ func newTEnv(t *testing.T) *tenv {
 	q.Wait, q.HandTimeout = 400*time.Millisecond, 150*time.Millisecond
 	skew := &atomic.Int64{}
 	q.Now = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
-	te := &tenv{env: e, skew: skew, q: q, owners: owners, keys: &tKeys{}, light: &tLight{seq: []string{"idle"}}, fm: &tMod{q: q}, panes: &tPanes{panes: []agent.PaneOwner{tOwner}}}
-	e.mod.td = &typedDeps{q: q, sessions: tSessions{tInst}, keys: te.keys, panes: te.panes, owners: tResolver{found: true, owner: tOwner}}
+	te := &tenv{env: e, skew: skew, q: q, owners: owners, keys: &tKeys{}, light: &tLight{seq: []string{"idle"}}, fm: &tMod{q: q}, front: &tFront{front: true}, panes: &tPanes{panes: []agent.PaneOwner{tOwner}}}
+	e.mod.td = &typedDeps{q: q, sessions: tSessions{tInst}, keys: te.keys, panes: te.panes, owners: tResolver{found: true, owner: tOwner}, foreground: te.front.ask}
 	e.mod.light = te.light
 	e.mod.tune = typedTuning{lockWait: 150 * time.Millisecond, poll: 5 * time.Millisecond, finaliseFor: 2 * time.Second, keysAfter: time.Hour}
 	ctx, cancel := context.WithCancel(context.Background())
