@@ -26,8 +26,9 @@ type teaRunner struct {
 	bin   string
 	probe []string
 	now   func() time.Time
-	// timeout is one call's limit (empty: 15 seconds), total one pull request lookup's (empty: 20 seconds).
-	timeout, total time.Duration
+	// timeout is one call's limit (empty: 15 seconds), total one pull request lookup's (empty: 20 seconds), feedbackTotal one
+	// feedback's (empty: 30 seconds).
+	timeout, total, feedbackTotal time.Duration
 	// admit, when set, is asked before every `tea api`; limited is told at once that a server answered 429.
 	admit   func(server string) error
 	limited func(server string, d time.Duration)
