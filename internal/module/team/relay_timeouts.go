@@ -115,7 +115,7 @@ func (m *Module) judgeMemberRequested(op team.RelayOp, now, claimMs, stallMs int
 		m.logf("[team] relay timeout of op %s skipped: %v", op.ID, err) // one unreadable sweep is no verdict on a failure that cannot be undone
 		return
 	}
-	if !sure && now < max(op.UpdatedAt, op.SeenAt)+int64(team.RelayBusyCapS)*1000 {
+	if !sure && (m.stopping() || now < max(op.UpdatedAt, op.SeenAt)+int64(team.RelayBusyCapS)*1000) {
 		return // a status that cannot be told is no verdict, but it holds the op no longer than a member in its turn would
 	}
 	if op.SeenAt == 0 {

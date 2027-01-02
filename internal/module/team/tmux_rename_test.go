@@ -230,6 +230,31 @@ func TestSweep_ARenameBetweenTheListingAndTheLookupIsNoVerdict(t *testing.T) {
 	}
 }
 
+// stoppingTmux is a tmux whose pane listing is cut short by the daemon's Stop.
+type stoppingTmux struct {
+	tmuxOps
+	stop context.CancelFunc
+}
+
+func (s *stoppingTmux) ListPanePlacements(ctx context.Context) (map[string]tmux.PanePlacement, error) {
+	s.stop()
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A look cut short by Stop is no verdict either, also at the cap: the next daemon judges the op.
+func TestSweep_ALookCutShortByStopIsNoVerdict(t *testing.T) {
+	f := newFixture(t)
+	op := f.requestedMemberOp()
+	f.renamedMember("running")
+	f.clock.Add(61 * minute)
+	f.m.tmux = &stoppingTmux{tmuxOps: f.m.tmux, stop: f.m.stopCancel}
+	f.sweepTimeouts()
+	if got := f.op(op.ID); got.State != team.RelayRequested {
+		t.Fatalf("stopped during the look: %s %s, want still requested", got.State, got.Reason)
+	}
+}
+
 // A sweep reads the registry once for all its members, and not at all when no member op is in requested.
 func TestSweep_ReadsTheRegistryOnceForItsMembers(t *testing.T) {
 	f := newFixture(t)
