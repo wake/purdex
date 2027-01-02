@@ -707,14 +707,14 @@ func aliasDriftField(h peers.HostResult) string {
 	return h.SelfAlias
 }
 
-// displayAddress renders one peer row's address through addressWithRef,
+// displayAddress renders one peer row's address through peers.AddressWithRef,
 // followed by "(was _xxxxxx)" for a conversation that relayed (lead-team-
 // relay spec §8.4): the NEWEST previous ref only — the one an operator is
 // most likely to still hold — even though the row carries the whole chain
 // and every ref in it still resolves. Not sanitized here: addressField
 // does that for the table, and previous refs are RefID output anyway.
 func displayAddress(rec peers.PeerRecord) string {
-	addr := addressWithRef(rec.Address, rec.Ref)
+	addr := peers.AddressWithRef(rec.Address, rec.Ref)
 	if len(rec.PreviousRefs) > 0 {
 		addr += " (was " + rec.PreviousRefs[0] + ")"
 	}

@@ -63,11 +63,23 @@ const (
 
 var clientMsgIDRe = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
-// sanitizePrompt applies the iOS SendPlan rules: control characters other than \n are dropped (a tab first becomes four
-// spaces), trailing spaces of every line and blank lines at the head and the tail go, and what is left must be 1 … 4000
-// UTF-8 bytes. A slash command (slashcmds.Name, which skips leading white space) or a leading "!" (a shell line) needs the terminal (needs_terminal). code is
-// the error code of a refusal.
+// sanitizePrompt is cleanPrompt for the mod route, which checks no command list and no light: a slash command
+// (slashcmds.Name, which skips leading white space) or a leading "!" (a shell line) needs the terminal (needs_terminal).
 func sanitizePrompt(s string) (text, code string) {
+	text, code = cleanPrompt(s)
+	if code != "" {
+		return "", code
+	}
+	if _, slash := slashcmds.Name(text); slash || text[0] == '!' {
+		return "", "needs_terminal"
+	}
+	return text, ""
+}
+
+// cleanPrompt applies the iOS SendPlan rules: control characters other than \n are dropped (a tab first becomes four
+// spaces), trailing spaces of every line and blank lines at the head and the tail go, and what is left must be 1 … 4000
+// UTF-8 bytes. code is the error code of a refusal.
+func cleanPrompt(s string) (text, code string) {
 	if !utf8.ValidString(s) {
 		return "", "bad_text"
 	}
@@ -96,14 +108,11 @@ func sanitizePrompt(s string) (text, code string) {
 		lines = lines[:len(lines)-1]
 	}
 	text = strings.Join(lines, "\n")
-	_, slash := slashcmds.Name(text)
 	switch {
 	case text == "":
 		return "", "empty_text"
 	case len(text) > maxPromptBytes:
 		return "", "too_long"
-	case slash || text[0] == '!':
-		return "", "needs_terminal"
 	}
 	return text, ""
 }

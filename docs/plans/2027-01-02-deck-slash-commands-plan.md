@@ -63,7 +63,7 @@ codex 審過一輪（15 條，全部採納，2027-01-02）。這份寫 PR 1a、1
 - `sessionSubmit`：`!`、`PersonOnly` 在原本的位置擋（400 `needs_terminal`）。其他斜線在 `answerKnown` 與 `resolveClaudeOwner` 之後、`stages.begin` 之前查清單；不在清單或拿不到清單，一樣 400 `needs_terminal`。查清單在拿鎖之前，不讓鎖等。送出去的是去掉開頭空白的文字。
 - 拿到鎖之後，斜線多比對 owner 的 `FrameID`、`PID`、`ProcessStartTime`、`Cwd`，任一不同就照現有的 `owner_changed` 拒絕。清單本身最舊可能是 10 分鐘前的，接受：人專用的指令用固定名單擋，不受清單影響。
 - 斜線而沒有外掛接手（`HasOwner` 為否）：409 `no_owner_yet`（既有），不走 `keysSubmit`。
-- 斜線而且不是 `idle`：409 `command_needs_idle`，什麼都不打。`typed_fill.go` 的 `enter` 在按 Enter 前重讀 light 的地方，斜線要求 `idle`，不是就走既有的 `cleanAndRefuse`。
+- 斜線而且不是 `idle`：409 `command_needs_idle`，什麼都不打。`waiting` 例外，沿用既有的 409 `waiting`，理由比較具體。`typed_fill.go` 的 `enter` 在按 Enter 前重讀 light 的地方，斜線要求 `idle`，不是就走既有的 `cleanAndRefuse`。
 - `submit-reset` 走同一套判斷。
 - 測試：放行表每一格；`/team`、`/relay now`、`/purdex:lead`、`/TEAM`、開頭空白、夾零寬字元；清單失敗時什麼都沒打；重送同一個 id 不再查清單；等鎖期間換行程；填字後變成 running、waiting、讀不到時都沒有 Enter。
 

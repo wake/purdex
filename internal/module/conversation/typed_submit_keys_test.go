@@ -40,7 +40,7 @@ func TestKeysSubmit_NeedsAnOwnerlessWindowAndAnIdleLight(t *testing.T) {
 	}
 	te.light.seq = []string{"idle"}
 	answer(t, te.submit("k3", "line1\nline2 @src"), 200, "handed", "keys", "")
-	errOf(t, te.submit("k4", "/help"), 400, "needs_terminal")
+	errOf(t, te.submit("k4", "/nope"), 400, "needs_terminal")
 }
 
 // Measured (K-1c): the text and the Enter must be two writes with a settle between them, or Claude Code reads the Enter as

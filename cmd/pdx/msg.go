@@ -450,11 +450,11 @@ func msgHostOrPlaceholder(host string) string {
 //
 // The ref is not one of those extras. Two conversations sharing a registry
 // name collide on address AND agent name, so the ref is the only thing on
-// the line that can be sent to; it goes through addressWithRef — the same
+// the line that can be sent to; it goes through ipeers.AddressWithRef — the same
 // function `pdx peers` renders with — so the whole address is copyable out
 // of the refusal exactly as the table would have shown it.
 func msgCandidateLine(c ipeers.AmbiguousCandidate) string {
-	line := "  " + sanitizeCell(addressWithRef(c.Address, c.Ref))
+	line := "  " + sanitizeCell(ipeers.AddressWithRef(c.Address, c.Ref))
 	if c.AgentName != "" {
 		line += "  agent " + sanitizeCell(c.AgentName)
 	}
