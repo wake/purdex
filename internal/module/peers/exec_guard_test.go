@@ -19,7 +19,7 @@ func liveExecRow(deliverable bool) ipeers.PeerRecord {
 	r := ipeers.PeerRecord{RowKind: ipeers.RowKindExecution, ExecutionID: "E1", Deliverable: deliverable,
 		Agent: &ipeers.AgentInfo{Type: "cc", SessionID: execSessionID, PID: 7, ProcStart: "s", Inbox: "/x.sock"}}
 	if !deliverable {
-		r.Reason = ipeers.ReasonMailboxNotWired
+		r.Reason = ipeers.ReasonMailboxDisabled
 	}
 	return r
 }
@@ -62,7 +62,7 @@ func TestHandlePeers_ExecutionRowsPerPrincipal(t *testing.T) {
 	}{
 		"host":               {host, true, ipeers.ReasonMailboxLocalOnly},
 		"host, mailbox off":  {host, false, ipeers.ReasonMailboxDisabled},
-		"admin":              {admin, true, ipeers.ReasonMailboxNotWired},
+		"admin":              {admin, true, ""},
 		"admin, mailbox off": {admin, false, ipeers.ReasonMailboxDisabled},
 	}
 	for name, tc := range cases {
@@ -75,8 +75,8 @@ func TestHandlePeers_ExecutionRowsPerPrincipal(t *testing.T) {
 				t.Fatalf("status %d: %v", rr.Code, err)
 			}
 			r, ok := execRowIn(env, "E1")
-			if !ok || r.Deliverable || r.Reason != tc.want {
-				t.Errorf("row = %+v (found %v), want undeliverable as %s", r, ok, tc.want)
+			if !ok || r.Deliverable != (tc.want == "") || r.Reason != tc.want {
+				t.Errorf("row = %+v (found %v), want reason %q", r, ok, tc.want)
 			}
 			if env.Team == nil || len(env.Peers) != 2 {
 				t.Errorf("team = %v, %d rows, want the rest of the envelope kept", env.Team, len(env.Peers))
