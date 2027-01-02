@@ -300,3 +300,18 @@ func waitFor(t *testing.T, ok func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// What git prints of a failed fetch ends up in the log of wwd. The output is made up: a stub stands in for git.
+func TestTheErrorOfAFetchCarriesNoCredential(t *testing.T) {
+	_, clone, _ := fixture(t)
+	stub := filepath.Join(t.TempDir(), "git")
+	body := "#!/bin/sh\ncase \"$*\" in *fetch*) echo \"fatal: unable to access 'https://fakeuser:fake-do-not-leak@example.invalid/x.git/': 403\" >&2; exit 128;; esac\necho origin\n"
+	if err := os.WriteFile(stub, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := New(clones.NewSource(map[string]string{"purdex": clone}), map[string]string{"purdex": "origin/main"}, stub)
+	err := src.Fetch(context.Background(), "purdex")
+	if err == nil || strings.Contains(err.Error(), "fake-do-not-leak") || !strings.Contains(err.Error(), "@example.invalid/x.git/': 403") {
+		t.Fatalf("the error of the fetch: %v", err)
+	}
+}

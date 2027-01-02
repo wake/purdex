@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/wake/purdex/internal/redact"
 )
 
 // The worker's side of GET /v1/jobs/{id}/snapshot (WWD spec §4.3): a Client keeps its connections to the origin alive (a new one cost
@@ -117,7 +120,7 @@ func (c *Client) get(ctx context.Context, jobID string, q url.Values) (io.ReadCl
 		if resp.StatusCode == http.StatusOK {
 			return resp.Body, nil
 		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10)) // drained, so that the connection is reused
+		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<10)) // drained, so that the connection is reused
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 		switch {
@@ -147,6 +150,9 @@ func (c *Client) get(ctx context.Context, jobID string, q url.Values) (io.ReadCl
 			}
 			continue
 		}
-		return nil, &OriginError{Status: resp.StatusCode, Body: strings.TrimSpace(string(body))}
+		if rerr != nil || len(body) == 4<<10 {
+			body = body[:bytes.LastIndexAny(body, " \t\r\n")+1] // it may end inside a URL, whose password nothing tells apart without the @
+		}
+		return nil, &OriginError{Status: resp.StatusCode, Body: redact.Text(strings.TrimSpace(string(body)))}
 	}
 }
