@@ -85,6 +85,14 @@ func runFast(ctx context.Context, o Options, task *manifest.Task, req fastlane.R
 	if note != "" {
 		r.Notes = append(r.Notes, note)
 	}
+	// on success too: a test that skips for want of its variable passes
+	if len(res.Withheld) > 0 {
+		how := "list a name in the task's env to pass it"
+		if o.Args.AdHoc {
+			how = "declare the command as a task with the name in its env to pass it"
+		}
+		r.Notes = append(r.Notes, fmt.Sprintf("withheld %d secret-looking variable(s): %s (%s)", len(res.Withheld), strings.Join(res.Withheld, ", "), how))
+	}
 	r.Output = output
 	if stream {
 		Print(o.Stderr, r, false) // the command's output was stdout's; the end of the run is told apart from it

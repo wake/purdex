@@ -306,3 +306,7 @@ func TestAFastLaneRunWhoseRetakeSucceededDropsPrepareNoteAboutTheMissingTree(t *
 		t.Fatalf("the record has its tree, the report must not say it has none:\n%s", out)
 	}
 }
+
+func TestTheReportOfAnAdHocCommandNamesTheWithheldVariables(t *testing.T) {
+	withheldCheck(t, []string{"--adhoc", "--", "x"}, noManifestRepo(t), "declare the command as a task with the name in its env")
+}

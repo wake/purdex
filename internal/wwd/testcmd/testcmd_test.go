@@ -711,3 +711,35 @@ func TestListShowsTheTasks(t *testing.T) {
 		t.Fatalf("a repo without a manifest: %d", code)
 	}
 }
+
+// Made-up environments, and a failure prints no output of the run.
+func withheldCheck(t *testing.T, argv []string, dir, how string) {
+	t.Helper()
+	for _, c := range []struct {
+		code int
+		env  []string
+		want string // the note's start; "" for no note at all
+	}{
+		{0, []string{"PATH=/bin", "Z_TOKEN=fake-do-not-leak", "FAKE_TOKEN=fake-do-not-leak"}, "withheld 2 secret-looking variable(s): FAKE_TOKEN, Z_TOKEN "},
+		{1, []string{"PATH=/bin", "FAKE_TOKEN=fake-do-not-leak"}, "withheld 1 secret-looking variable(s): FAKE_TOKEN "},
+		{0, []string{"PATH=/bin"}, ""},
+	} {
+		_, out, errOut := run(t, Options{Args: args(t, argv...), API: &fakeAPI{}, Gate: &fakeGate{code: c.code}, Dir: dir, Env: c.env})
+		all := out + errOut
+		switch {
+		case c.want == "":
+			if strings.Contains(all, "withheld") {
+				t.Errorf("exit %d: a note although nothing was withheld", c.code)
+			}
+		case !strings.Contains(all, c.want) || !strings.Contains(all, how):
+			t.Errorf("exit %d: the report lacks %q with %q", c.code, c.want, how)
+		}
+		if strings.Contains(all, "fake-do-not-leak") {
+			t.Errorf("exit %d: the report holds a value", c.code)
+		}
+	}
+}
+
+func TestTheReportOfATaskNamesTheWithheldVariables(t *testing.T) {
+	withheldCheck(t, []string{"one-file", "a.test.ts"}, sharedRepo, "list a name in the task's env to pass it")
+}
