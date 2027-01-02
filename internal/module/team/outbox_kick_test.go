@@ -74,20 +74,20 @@ func TestPump_AKickWhileADrainIsEndingIsNotLost(t *testing.T) {
 	f, fc, _ := pumpFixture(t)
 	f.m.cmdPump.tick = time.Hour
 	f.enqueue(f.cmd("c1", CmdRelease, "hostM", "mk1"))
-	queued := make(chan struct{}) // closed when c2 has a row
+	skipped := make(chan struct{}) // closed when c2 is queued and the pass of its kick has skipped the host
 	hs := &hookStore{outboxStore: f.m.cmdPump.store}
 	hs.afterEmptyHead = func() {
 		f.enqueue(f.cmd("c2", CmdRelease, "hostM", "mk2")) // committed after the drain's last look
-		close(queued)
-		f.m.kickCommands() // its pass finds the host running and skips it
+		f.m.kickCommands()                                 // its pass finds the host running and skips it
 		// keep the drain alive until the pump's goroutine has taken the kick and made that pass, which records the skip in `missed`
-		// (bounded: without the record the pass never shows, and the test then fails on its own assertion below)
+		// (bounded: without the record the pass never shows, and the test then fails waiting for skipped)
 		p := f.m.cmdPump
 		for i := 0; i < 400; i++ {
 			p.mu.Lock()
 			seen := p.missed
 			p.mu.Unlock()
 			if seen {
+				close(skipped)
 				return
 			}
 			time.Sleep(5 * time.Millisecond)
@@ -98,9 +98,9 @@ func TestPump_AKickWhileADrainIsEndingIsNotLost(t *testing.T) {
 	go f.m.cmdPump.run()
 	// c1 is done before the hook queues c2, and cmdState ends the test for a command without a row (#4710)
 	select {
-	case <-queued:
+	case <-skipped:
 	case <-time.After(5 * time.Second):
-		t.Fatal("the drain never found the queue empty")
+		t.Fatal("no pass skipped the host while its drain was ending")
 	}
 	waitFor(t, func() bool { return f.cmdState("c1").State == cmdDone && f.cmdState("c2").State == cmdDone })
 	if len(fc.sent()) != 2 {
