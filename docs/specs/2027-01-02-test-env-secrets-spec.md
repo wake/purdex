@@ -3,7 +3,7 @@
 ## 起因與目標
 
 一條測試失敗時印出測試行程的整份環境，裡面有送出者的權杖，於是寫進了 log、工作紀錄與對話。
-目標：`pdx test` 起的測試行程拿不到送出者環境裡的秘密，測試再怎麼印也印不出來。
+目標：送出者環境裡名稱或格式像秘密的變數（規則見決定 1）不進測試行程，測試再怎麼印也印不出來。
 
 **防的是意外印出，不是惡意程式**：快車道的指令以送出者的帳號、在送出者的工作樹、用真的 `HOME` 執行，本來就讀得到那個帳號的檔案。隔離不在這張的範圍。
 
@@ -44,7 +44,7 @@ wwd 下載 Go 模組與問工具版本時用自己的整份環境（`deps_gomod.
 |---|---|---|
 | 會弄壞 | 名字像秘密但不是的變數（例如 `*_KEY_ID`） | 沒列到的一切：`GOFLAGS`、`GOPATH`、`PLAYWRIGHT_BROWSERS_PATH`、proxy、各 repo 的工具設定，以及寫在指令前面的 `UPDATE_GOLDEN=1`、`WWD_MSERV_E2E=1` |
 | 會漏掉 | 名字看不出來的秘密 | 幾乎沒有 |
-| 弄壞時看得出來嗎 | 測試失敗，報告會列出沒帶的名字 | **常常看不出來**：靠變數開啟的測試會直接 skip，結果是綠的 |
+| 弄壞時看得出來嗎 | 報告每次都列出沒帶的名字，測試因此跳過也看得到 | **常常看不出來**：靠變數開啟的測試會直接 skip，結果是綠的 |
 
 建議濾掉像秘密的。快車道存在的理由就是用送出者現成的工具設定；放行清單要替每個 repo、每種 `--adhoc` 指令維護，漏列時給的是假綠。殘餘風險是名字看不出來的秘密，寫在文件裡。
 
@@ -52,10 +52,10 @@ wwd 下載 Go 模組與問工具版本時用自己的整份環境（`deps_gomod.
 
 規則（不分大小寫；任一成立就不帶）：
 
-1. 名稱含 `TOKEN`、`SECRET`、`PASSWORD`、`PASSWD`、`PASSPHRASE`、`CREDENTIAL`、`APIKEY`、`COOKIE`、`BEARER`、`SSHPASS`。
+1. 名稱含 `TOKEN`、`SECRET`、`PASSWORD`、`PASSWD`、`PASSPHRASE`、`CREDENTIAL`、`APIKEY`、`COOKIE`、`BEARER`、`SSHPASS`、`WEBHOOK`（秘密在網址路徑裡）。
 2. 以 `_` 切開後有一段是 `KEY`、`KEYS`、`PASS`、`PWD`、`PAT`、`AUTH`。例外：`PWD` 本身（目前目錄）與 `SSH_AUTH_SOCK`（socket 路徑，拉私有模組要用）。用整段比對，`GIT_AUTHOR_NAME`、`GIT_ASKPASS`、`OLDPWD` 才不會誤中；`internal/redact` 現有的 `namesSecret` 是含字比對，`auth` 會中 `GIT_AUTHOR_*`，不能直接用。
 3. `GIT_CONFIG_COUNT`、`GIT_CONFIG_KEY_<n>`、`GIT_CONFIG_VALUE_<n>`、`GIT_CONFIG_PARAMETERS` 整組不帶：值可以是 `http.extraHeader`，而且只拿掉其中一個會讓 git 直接報錯。
-4. 值是帶帳密的網址：`scheme://user:pass@…`，或 `http(s)://…@…`（例如 `DATABASE_URL`、`HTTPS_PROXY`）。
+4. 值是帶帳密的網址：`scheme://user:pass@…`，`http(s)://…@…`，或查詢參數的名稱中了規則 1、2（`postgresql://db/app?user=a&password=…`）。例如 `DATABASE_URL`、`HTTPS_PROXY`。
 
 不拿 `redact.String` 判斷值：它把 32 個以上的英數混合字串都當秘密，會誤中 macOS 的 `TMPDIR` 這類路徑。
 
@@ -65,12 +65,13 @@ wwd 下載 Go 模組與問工具版本時用自己的整份環境（`deps_gomod.
 
 ### 3. 放行：task 的 `env` 列名字
 
-- `"NAME"`：快車道照送出者的值帶入，和佇列同一個意思。manifest 不加新鍵，舊版 wwd 照樣讀得懂。
+- `"NAME"`：快車道照送出者的值帶入。佇列讀的是執行那台的 wwd 環境與它的 `[jobs.env]`，不是送出者的，這點不變。manifest 不加新鍵，舊版 wwd 照樣讀得懂。
 - `"NAME=value"`：固定值，照舊，不受過濾。
+- `GIT_CONFIG_COUNT` 這一組要放行就整組列出；只列一部分時 git 會直接報錯。
 - `--adhoc` 沒有宣告，所以沒有放行方式；需要就加一個 task。
 - 放行的變數不遮：列出來就是接受它可能被印出。文件要寫明這一點。
 
-失敗時，報告的 `notes` 列出這次沒帶的變數**名稱**（不列值），並說明用 `env` 放行。成功時不列。
+報告的 `notes` 用一行列出這次沒帶的變數**名稱**（不列值），成功與失敗都列：靠變數開啟的測試少了變數會跳過並回報成功，只在失敗時列就看不到。task 的那一行說明用 `env` 放行，`--adhoc` 的說明要先宣告成 task。
 
 ### 4. 不做第二層遮罩
 
@@ -80,7 +81,7 @@ wwd 下載 Go 模組與問工具版本時用自己的整份環境（`deps_gomod.
 
 `_test.go` 提到環境的有 109 行。逐一看過會印出環境的斷言，多數印的是測試自己寫的假環境或 `buildEnv` 的結果。失敗時會印出**繼承來的**環境的有：
 
-- `internal/module/git/gh_test.go:92`、`:95`：已由 PR #4684 處理。
+- `internal/module/git/gh_test.go` 的兩處：已由 PR #4684 修掉。
 - `internal/tmux/claude_env_test.go:105`、`:134`：失敗時印 `tmux show-environment -g`，那個測試用的 server 是帶著 `os.Environ()` 起的。這張一起修，只報變數名稱。
 
 規則抓不到這種事：上面每一處都不是把 `os.Environ()` 直接放進斷言，而是經過子行程的檔案或 tmux 的輸出。看語法的規則一處也不會紅，卻會讓人以為有防守。
@@ -88,6 +89,7 @@ wwd 下載 Go 模組與問工具版本時用自己的整份環境（`deps_gomod.
 ## 殘餘
 
 - 名字與值都看不出來的秘密仍會帶入。
+- wwd 下載 Go 模組失敗時，輸出末 400 bytes 會跟著錯誤回到送件的主機，那個子行程帶的是 wwd 自己的環境。在 wwd 伺服端，另開 #4686。
 - 測試自己讀到的秘密（設定檔、鑰匙圈、另起 login shell）不在範圍。
 - 已經寫下的紀錄與權杖輪替由使用者決定，這張不碰。
 - 各台要換上新版 `pdx` 才生效。
