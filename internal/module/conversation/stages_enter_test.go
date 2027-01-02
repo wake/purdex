@@ -239,3 +239,70 @@ func TestStages_ClearingAnUnnotedEnterKeepsTheFloor(t *testing.T) {
 	l.noteEnter("s", "a", tok, time.Time{})
 	assert.Equal(t, t0, l.sessions["s"].rows["a"].textFrom)
 }
+
+// A queue row claims an entered id only up to stageEnterRowMax after its Enter: a dialog may have swallowed that Enter,
+// and a later row with the same text is then someone else's (#4628).
+func TestStages_QueueRowTooLongAfterTheEnterIsNotClaimed(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		after time.Duration
+		want  string
+	}{
+		{"at the limit", 10 * time.Second, stageQueued},
+		{"a millisecond past it", 10*time.Second + time.Millisecond, stageEntered},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var l stageLedger
+			enterNoted(&l, "a", "dup", t0, t0)
+			l.observe("s", []ccnorm.Queued{uq("dup", t0.Add(c.after))}, false, nil, t0.Add(20*time.Second))
+			assert.Equal(t, c.want, stageOf(t, &l, "s", "a").Stage)
+		})
+	}
+}
+
+func TestStages_TakingBackATerminalRowLeavesTheSwallowedMessage(t *testing.T) {
+	var l stageLedger
+	enterNoted(&l, "a", "dup", t0, t0) // the Enter went into a dialog
+	typed := []ccnorm.Queued{uq("dup", t0.Add(time.Minute))}
+	l.observe("s", typed, false, nil, t0.Add(time.Minute))
+	named := l.nameRows("s", typed)
+	assert.Equal(t, []string{""}, namedIDs(named))
+	l.recallIDs("s", namedIDs(named), t0.Add(time.Minute))
+	assert.Equal(t, stageEntered, stageOf(t, &l, "s", "a").Stage)
+}
+
+func TestStages_SameTextRowGoesToTheSendWhoseEnterItFollows(t *testing.T) {
+	var l stageLedger
+	second := t0.Add(20 * time.Second)
+	enterNoted(&l, "a", "dup", t0, t0)
+	enterNoted(&l, "b", "dup", second, second)
+	l.observe("s", []ccnorm.Queued{uq("dup", second.Add(300*time.Millisecond))}, false, nil, second.Add(time.Second))
+	assert.Equal(t, stageEntered, stageOf(t, &l, "s", "a").Stage)
+	assert.Equal(t, stageQueued, stageOf(t, &l, "s", "b").Stage)
+}
+
+func TestStages_NoLimitWithoutAnEnterTimeOrARowTimeOrOnAQueuedRow(t *testing.T) {
+	t.Run("no Enter noted", func(t *testing.T) {
+		var l stageLedger
+		l.begin("s", "a", "x", t0)
+		l.set("s", "a", stageEntered, "", "fill", t0)
+		l.observe("s", []ccnorm.Queued{uq("x", t0.Add(time.Minute))}, false, nil, t0.Add(time.Minute))
+		assert.Equal(t, stageQueued, stageOf(t, &l, "s", "a").Stage)
+	})
+	t.Run("row with no time", func(t *testing.T) {
+		var l stageLedger
+		enterNoted(&l, "a", "x", t0, t0)
+		l.observe("s", []ccnorm.Queued{{Text: "x", Source: ccnorm.QueuedUser}}, false, nil, t0.Add(time.Minute))
+		assert.Equal(t, stageQueued, stageOf(t, &l, "s", "a").Stage)
+	})
+	t.Run("already queued", func(t *testing.T) {
+		var l stageLedger
+		enterNoted(&l, "a", "x", t0, t0)
+		row := []ccnorm.Queued{uq("x", t0.Add(time.Second))}
+		l.observe("s", row, false, nil, t0.Add(2*time.Second))
+		// a claim past the limit cannot be made by observe; set it to see that re-checking does not apply the limit
+		l.sessions["s"].rows["a"].claim.at = ms(t0.Add(time.Minute))
+		l.observe("s", []ccnorm.Queued{uq("x", t0.Add(time.Minute))}, false, []stageItem{item("u1", "x", t0.Add(time.Second))}, t0.Add(time.Minute))
+		assert.Equal(t, stageQueued, stageOf(t, &l, "s", "a").Stage)
+	})
+}

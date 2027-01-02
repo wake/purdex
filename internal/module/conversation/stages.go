@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -56,6 +57,10 @@ const (
 	stageItemBefore = 2 * time.Second
 	// An id that never reached Claude Code's queue is read by an item stamped up to this long after its Enter.
 	stageItemAfter = 30 * time.Second
+	// stageEnterRowMax is how long after its Enter a queue row may still be an id's message; a later one with the same text is
+	// another send (a dialog may have swallowed that Enter). Measured at most 0.78 s (10 sends while Claude was answering, idle
+	// host, Claude Code 2.1.358); the rest is margin for a loaded host. A loaded host and compaction were not measured.
+	stageEnterRowMax = 10 * time.Second
 	// maxStageUsed bounds the used-item map by count, whatever the traffic; the oldest go first.
 	maxStageUsed = 4096
 )
@@ -371,7 +376,8 @@ func normText(s string) string { return strings.Join(strings.Fields(s), " ") }
 // observe compares the header's queue (queue: Claude Code's queued rows, oldest first) and the conversation's user items with
 // the ids still in flight:
 //   - an id that was entered (or whose outcome is unknown) and has an unclaimed queue row with its text takes the oldest such
-//     row (FIFO, as the SPA's header claim does): queued;
+//     row (FIFO, as the SPA's header claim does): queued. With an Enter noted, a row stamped more than stageEnterRowMax after
+//     it is not taken;
 //   - a queued id whose own row left the queue is read by the oldest unused item with its text from its Enter on, or, when
 //     there is none, from its floor on (queue order, never time distance, so the same text sent twice cannot swap). The
 //     row's own time is no floor: Claude Code can write the enqueue record seconds after the item's stamp;
@@ -409,9 +415,9 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 	}
 	consumed := make([]bool, len(qs))
 	// stamped: a row with no time is not taken (a left text's row must be shown to be from its fill on)
-	take := func(text string, at, minAt int64, stamped bool) int {
+	take := func(text string, at, minAt, maxAt int64, stamped bool) int {
 		for i, q := range qs {
-			if !consumed[i] && normText(q.Text) == text && (at < 0 || q.At == at) && (q.At >= minAt || q.At == 0 && !stamped) {
+			if !consumed[i] && normText(q.Text) == text && (at < 0 || q.At == at) && (q.At >= minAt || q.At == 0 && !stamped) && q.At <= maxAt {
 				return i
 			}
 		}
@@ -424,7 +430,7 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 		if r.stage != stageQueued || r.claim == nil || r.text == "" {
 			continue
 		}
-		if i := take(normText(ccnorm.ShownQueued(r.text)), r.claim.at, 0, false); i >= 0 {
+		if i := take(normText(ccnorm.ShownQueued(r.text)), r.claim.at, 0, math.MaxInt64, false); i >= 0 {
 			consumed[i] = true
 		} else if !s.lossy {
 			left = append(left, r)
@@ -459,7 +465,11 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 		if (r.stage != stageEntered && r.stage != stageUnknown) || r.text == "" {
 			continue
 		}
-		if i := take(normText(ccnorm.ShownQueued(r.text)), -1, r.floor(), !r.leftFrom.IsZero()); i >= 0 {
+		maxAt := int64(math.MaxInt64)
+		if !r.enterAt.IsZero() {
+			maxAt = r.enterAt.Add(stageEnterRowMax).UnixMilli()
+		}
+		if i := take(normText(ccnorm.ShownQueued(r.text)), -1, r.floor(), maxAt, !r.leftFrom.IsZero()); i >= 0 {
 			consumed[i] = true
 			r.claim = &stageClaim{at: qs[i].At}
 			r.queueAt = qs[i].At

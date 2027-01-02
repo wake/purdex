@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,6 +87,16 @@ func TestStages_NameRowsComparesTheTextItself(t *testing.T) {
 
 // A look that found the queue empty while lossy is cached by its revision; ending lossy must let the same revision be judged again,
 // also when the recall named no id.
+// The header cuts a row at 2000 runes, so only the whole text of the id can be compared: its cut form trims to a shorter row.
+func TestStages_NameRowsDoesNotCutTheTextOfTheID(t *testing.T) {
+	var l stageLedger
+	enteredAt(&l, "long", "x"+strings.Repeat(" ", ccnorm.MaxQueuedText)+"Y", t0)
+	queue := []ccnorm.Queued{uq("x", t0.Add(time.Second))}
+	l.observe("s", queue, false, nil, t0.Add(2*time.Second))
+	require.Equal(t, stageQueued, stageOf(t, &l, "s", "long").Stage)
+	assert.Equal(t, []string{""}, namedIDs(l.nameRows("s", queue)))
+}
+
 func TestStages_RecallThatEndsLossyIsLookedAtAgain(t *testing.T) {
 	re := newRecallEnv(t)
 	base := time.UnixMilli(1791378000000)
