@@ -5,6 +5,9 @@ import { createTab } from '../types/tab'
 import { STORAGE_KEYS } from '../lib/storage'
 import { getPrimaryPane, collectLeaves } from '../lib/pane-tree'
 
+/** The cleanup looks once the write that caused it has finished (a microtask later). */
+const settle = () => Promise.resolve()
+
 const A = 'https://a.example/'
 const LAST = 'https://a.example/later'
 
@@ -86,37 +89,41 @@ describe('cleanup', () => {
     return { tab, panes }
   }
 
-  it('drops the record of a pane that was closed, keeps the rest', () => {
+  it('drops the record of a pane that was closed, keeps the rest', async () => {
     const { tab, panes } = openSplit()
     useTabStore.getState().closePane(tab.id, panes[1])
+    await settle()
     expect(Object.keys(useBrowserLastUrlStore.getState().byPane)).toEqual([panes[0]])
   })
 
-  it('drops the record of a pane that became a New Tab, which keeps its id', () => {
+  it('drops the record of a pane that became a New Tab, which keeps its id', async () => {
     const { tab, panes } = openSplit()
     useTabStore.getState().setPaneContent(tab.id, panes[0], { kind: 'new-tab' })
+    await settle()
     expect(Object.keys(useBrowserLastUrlStore.getState().byPane)).toEqual([panes[1]])
   })
 
-  it('drops the records of a tab that was closed', () => {
+  it('drops the records of a tab that was closed', async () => {
     const { tab } = openSplit()
     useTabStore.getState().closeTab(tab.id)
+    await settle()
     expect(useBrowserLastUrlStore.getState().byPane).toEqual({})
   })
 
-  it('does not wipe the records while the tab store has not hydrated yet', () => {
+  it('does not wipe the records while the tab store has not hydrated yet', async () => {
     const hydrated = vi.spyOn(useTabStore.persist, 'hasHydrated').mockReturnValue(false)
     try {
       installBrowserLastUrlCleanup()
       record('p1', A, LAST)
       useTabStore.setState({ tabs: {}, tabOrder: ['x'] })
+      await settle()
       expect(Object.keys(useBrowserLastUrlStore.getState().byPane)).toHaveLength(1)
     } finally {
       hydrated.mockRestore()
     }
   })
 
-  it('settles against the tab world hydration produced', () => {
+  it('settles against the tab world hydration produced', async () => {
     let finish: (() => void) | undefined
     const onFinish = vi.spyOn(useTabStore.persist, 'onFinishHydration').mockImplementation((cb) => {
       finish = () => cb(useTabStore.getState())
@@ -126,6 +133,7 @@ describe('cleanup', () => {
       installBrowserLastUrlCleanup()
       record('p1', A, LAST)
       finish!()
+      await settle()
       expect(useBrowserLastUrlStore.getState().byPane).toEqual({})
     } finally {
       onFinish.mockRestore()

@@ -7,9 +7,9 @@ import { persist } from 'zustand/middleware'
 import { forgetDockDraftsOfPane } from '../lib/conversations/dock-memory'
 import { deckPanes, forgetDeckPane, forgetFoldsOfPane } from '../lib/conversations/fold-memory'
 import { forgetScrollMemo, forgetScrollMemosWithPrefix } from '../lib/nex/transcript-scroll-memory'
-import { findPane } from '../lib/pane-tree'
+import { watchOpenTabs } from '../lib/open-panes'
+import { scanPaneTree } from '../lib/pane-tree'
 import { purdexStorage, STORAGE_KEYS, syncManager } from '../lib/storage'
-import { useTabStore } from './useTabStore'
 
 export type SessionView = 'terminal' | 'deck' | 'chat'
 export type ConversationView = Exclude<SessionView, 'terminal'>
@@ -88,50 +88,33 @@ syncManager.register(STORAGE_KEYS.SESSION_VIEW, useSessionViewStore)
 let uninstallCleanup: (() => void) | null = null
 
 /**
- * The cleanup point (D1): drop the record of every pane that is no longer in the tab world. A subscription on the tab
- * store, not a hook in its close path, because the tab world can also be replaced wholesale (cross-window rehydrate,
- * Profile Sync apply) without going through `closeTab` / `closePane`. An empty tab world is acted on too (the last
- * tab closed), except before the tab store has hydrated, when the records must survive.
- *
- * Called once below; calling it again replaces the subscription. Returns the uninstall function.
+ * The cleanup point (D1): drop the record of every pane that is no longer open, on screen or in a parked world
+ * (`watchOpenTabs`). Called once below; calling it again replaces the subscription. Returns the uninstall function.
  */
 export function installSessionViewCleanup(): () => void {
   uninstallCleanup?.()
-  const prune = (tabs: ReturnType<typeof useTabStore.getState>['tabs']) => {
-    const { byPane } = useSessionViewStore.getState()
-    let gone: string[] | null = null
-    for (const key of Object.keys(byPane)) {
-      const [tabId, paneId] = key.split('\0')
-      const tab = Object.hasOwn(tabs, tabId) ? tabs[tabId] : undefined
-      if (!tab || !findPane(tab.layout, paneId)) (gone ??= []).push(key)
-    }
+  const unsubscribe = watchOpenTabs((tabs) => {
+    const keys = new Set<string>()
+    const panes = new Set<string>()
+    for (const tab of tabs) scanPaneTree(tab.layout, (pane) => { keys.add(viewKey(tab.id, pane.id)); panes.add(pane.id) })
     // What the deck remembered in memory (where it was scrolled, what was unfolded) goes with its pane. Swept from the
     // panes the deck has been shown in, not from the records: a pane switched back to the terminal has no record left.
-    const alive = (paneId: string) => Object.values(tabs).some((tab) => findPane(tab.layout, paneId))
     for (const paneId of deckPanes()) {
-      if (alive(paneId)) continue
+      if (panes.has(paneId)) continue
       forgetScrollMemo(paneId)
       forgetScrollMemosWithPrefix(paneId)
       forgetFoldsOfPane(paneId)
       forgetDockDraftsOfPane(paneId)
       forgetDeckPane(paneId)
     }
-    if (!gone) return
-    const kept = { ...byPane }
-    for (const key of gone) delete kept[key]
-    useSessionViewStore.setState({ byPane: kept })
-  }
-  const unsubscribe = useTabStore.subscribe((next, prev) => {
-    if (next.tabs === prev.tabs) return
-    // An empty tab world is real after the last tab closed, but also what the store looks like before it has hydrated.
-    if (Object.keys(next.tabs).length === 0 && !useTabStore.persist.hasHydrated()) return
-    prune(next.tabs)
+    const gone = Object.keys(useSessionViewStore.getState().byPane).filter((key) => !keys.has(key))
+    if (gone.length === 0) return
+    // Another window may have written since, also for a pane not seen here yet: take only what is gone out of what is stored.
+    void useSessionViewStore.persist.rehydrate()
+    useSessionViewStore.setState((s) => ({ byPane: Object.fromEntries(Object.entries(s.byPane).filter(([key]) => !gone.includes(key))) }))
   })
-  // The write that skipped above may have been the last one: when hydration ends, settle against what it produced.
-  const offHydration = useTabStore.persist.onFinishHydration((state) => prune(state.tabs))
   const uninstall = () => {
     unsubscribe()
-    offHydration()
     if (uninstallCleanup === uninstall) uninstallCleanup = null
   }
   uninstallCleanup = uninstall
