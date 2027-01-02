@@ -279,7 +279,7 @@ export function entryCandidates(command) {
   let cded = false // a cd has changed the directory: from here on only `&&` carries it
   let prevEnd = 0
   // what stands in backticks is read as words, so a piece of a value could pass for a name; in $'…' a quote is read as closing one that it does not
-  const names = !/`|\$'/.test(command)
+  const names = !/`|\$(?:\\\n)*'/.test(command)
   // names of the exports that surely ran in this shell: `held` through `;`, a newline and `&&`; `chained` (an export that itself
   // follows `&&`) only while `&&` goes on. After a control word no more are counted.
   let held = []
