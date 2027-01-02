@@ -39,26 +39,37 @@ func sourceKind(l *rawLine) string {
 	return normKind(l.str(l.PromptSource))
 }
 
-// leadingPeerWrapper: the text starts with the peer wrapper - after white space and at most one preface line that ends in a
-// colon and is at most 80 characters ("Another Claude session sent a message:") - in its plain or backslash-escaped form. A
-// wrapper in the middle of a sentence, or after more text, is just something the person wrote.
-func leadingPeerWrapper(text string) bool {
+// peerPrompt is the one rule, for the transcript and the queue, for "this text is a peer's message": it opens with the peer
+// wrapper - after white space and at most one preface line that ends in a colon and is at most 80 characters ("Another
+// Claude session sent a message:") - in its plain or backslash-escaped form. A wrapper in the middle of a sentence, or after
+// more text, is just something the person wrote. body and name are read from that wrapper on.
+func peerPrompt(text string) (body, name string, ok bool) {
 	t := strings.TrimLeftFunc(text, unicode.IsSpace)
-	opens := func(s string) bool {
-		return strings.HasPrefix(s, peerOpen) || strings.HasPrefix(s, `<\cross-session-message`)
+	if body, name, ok = openingPeer(t); ok {
+		return body, name, true
 	}
-	if opens(t) {
-		return true
-	}
-	line, rest, ok := strings.Cut(t, "\n")
-	if !ok || utf8.RuneCountInString(line) > 80 {
-		return false
+	line, rest, cut := strings.Cut(t, "\n")
+	if !cut || utf8.RuneCountInString(line) > 80 {
+		return "", "", false
 	}
 	line = strings.TrimRightFunc(line, unicode.IsSpace)
 	if !strings.HasSuffix(line, ":") && !strings.HasSuffix(line, "：") {
-		return false
+		return "", "", false
 	}
-	return opens(strings.TrimLeftFunc(rest, unicode.IsSpace))
+	return openingPeer(strings.TrimLeftFunc(rest, unicode.IsSpace))
+}
+
+// openingPeer: s itself opens with the wrapper. Only that opener is unescaped: one quoted in the body is the sender's text.
+func openingPeer(s string) (body, name string, ok bool) {
+	switch {
+	case opensTag(s, peerTag):
+	case opensTag(s, `\`+peerTag):
+		s = "<" + s[len(`<\`):]
+	default:
+		return "", "", false
+	}
+	body, name = peerBody(s)
+	return body, name, true
 }
 
 // pluginFooter is the paragraph Claude Code 2.1.296 appends to a framed plugin prompt. It is matched whole: a text that
@@ -149,6 +160,7 @@ func (n *Normalizer) userRow(l *rawLine, off int64) {
 		src  convmodel.Source
 		from *convmodel.From
 	)
+	framedBody, framedName, framed := peerPrompt(text)
 	switch {
 	case kind == "peer":
 		body, name := peerBody(text)
@@ -171,10 +183,9 @@ func (n *Normalizer) userRow(l *rawLine, off int64) {
 		o, _ := parseObject(l.Origin)
 		name := o.str("name")
 		src, text, from = convmodel.SourcePeer, pluginBody(text, name), &convmodel.From{Kind: "plugin", Name: cleanName(name)}
-	case humanKind(kind) && leadingPeerWrapper(text):
+	case humanKind(kind) && framed:
 		// no peer origin on the row, but the text opens with the peer wrapper (#2396)
-		body, name := peerBody(strings.Replace(text, `<\cross-session-message`, peerOpen, 1))
-		src, text, from = convmodel.SourcePeer, body, &convmodel.From{Kind: "peer", Name: cleanName(name), Unverified: true}
+		src, text, from = convmodel.SourcePeer, framedBody, &convmodel.From{Kind: "peer", Name: cleanName(framedName), Unverified: true}
 	case humanKind(kind):
 		var handled bool
 		src, text, handled = n.humanTags(l, off, text)
@@ -470,7 +481,8 @@ func taskText(text string) string {
 
 var fromNameAttr = regexp.MustCompile(`(?:^|\s)from-name="([^"]*)"`)
 
-const peerOpen, peerClose = "<cross-session-message", "</cross-session-message>"
+const peerTag = "cross-session-message"
+const peerOpen, peerClose = "<" + peerTag, "</" + peerTag + ">"
 
 // peerBody is the message body of a peer message and the sender's name: the
 // <cross-session-message from-name="…"> wrapper (internal/peers/ccuds)

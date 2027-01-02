@@ -48,12 +48,12 @@ type qEntry struct {
 }
 
 // queueSource: a trimmed content that opens like an XML-ish tag (`<` and a letter) is the harness's, not the person's;
-// the cross-session wrapper is a peer's message.
+// the cross-session wrapper (peerPrompt) is a peer's message.
 func queueSource(content string) string {
-	t := strings.TrimLeftFunc(content, unicode.IsSpace)
-	if strings.HasPrefix(t, peerOpen) {
+	if _, _, ok := peerPrompt(content); ok {
 		return QueuedPeer
 	}
+	t := strings.TrimLeftFunc(content, unicode.IsSpace)
 	for _, tag := range harnessTags {
 		if opensTag(t, tag) {
 			return QueuedSystem
@@ -91,7 +91,7 @@ func newQEntry(text string, at int64) qEntry {
 	e.notice = opensTag(strings.TrimLeftFunc(text, unicode.IsSpace), "task-notification")
 	shown := text
 	if e.Source == QueuedPeer {
-		b, name := peerBody(text)
+		b, name, _ := peerPrompt(text)
 		shown, e.From = strings.TrimSpace(b), cleanName(name)
 		e.body = sha256.Sum256([]byte(normSpace(b)))
 	}
