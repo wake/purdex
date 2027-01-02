@@ -32,7 +32,7 @@ codex 審過一輪（15 條，全部採納，2027-01-02）。這份寫 PR 1a、1
 
 **T2　問清單** `internal/slashcmds/query.go`
 - `Query(ctx, Options{Bin, Cwd, Sources, Env}) (Answer, error)`。argv 由一個函式組：`-p --input-format stream-json --output-format stream-json --verbose --setting-sources <s> --strict-mcp-config --settings {"disableAllHooks":true} --tools ""`。`--settings` 直接給 JSON 字串（已用真的 CLI 確認：有回應、hook 沒有跑）。
-- 送 `initialize`，逐行讀到同一個 request_id 的 `control_response`。只解析 `commands`、`models` 的指定欄位。stdout 上限 4 MiB；stderr 丟掉，只記長度。錯誤訊息不含回應內容。
+- 送 `initialize`，逐行讀到同一個 request_id 的 `control_response`。只解析 `commands`、`models` 的指定欄位。stdout 上限 4 MiB；stderr 直接丟掉。錯誤訊息不含回應內容。
 - 收尾：收到回應就關 stdin，等它自己結束，最多 2 秒。之後不論結果如何，都先對自己的群組送 SIGKILL 再 `Wait`（走可替換的接縫）。還沒回收之前 pid 不會被重用，所以不會打到別人的群組，它留下的後代也一起結束。逾時、超量輸出、管線錯誤走同一條。
 - 測試用測試程式自己當假的 `claude`（re-exec）：argv、環境（daemon 的變數不在裡面）、先來別的 frame、沒有回應、中途結束、超大輸出、`account` 不出現在 `Answer` 與錯誤；另有一個真的行程案例：假 CLI 生一個拿著 stdout 的後代，驗總時限內返回。只對測試自己起的群組送訊號。
 

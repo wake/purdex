@@ -47,13 +47,15 @@ GET /api/slash-commands?execution=<id>       worker
 200 { "commands": [{ "name": "compact", "aliases": [], "hint": "…", "description": "…" }],
       "models":   [{ "value": "opus", "name": "…", "efforts": ["low", …] }] }
 503 commands_unavailable
+404 execution_not_found      沒有這個執行體、被拒絕、或 profile 不認得
+409 not_claude／503 owner_lookup_failed   session 裡沒有 Claude、或查不到（沿用送出路由的）
 ```
 
 - **`commands` 只含這個對話放行的指令**（§3）。App 不需要第二份規則。
 - 工作目錄與 profile 由 daemon 從 session 或執行體查出，不收呼叫端給的路徑。
-- 做法：在那個工作目錄起 `claude -p`（stream-json 進出）、帶 `--strict-mcp-config`（不啟動 MCP 伺服器）與 `disableAllHooks`，送 `initialize`，收到回應就關掉。用 `execstat.CommandContext`，時限 10 秒，同時最多 1 個。
+- 做法：在那個工作目錄起 `claude -p`（stream-json 進出）、帶 `--strict-mcp-config`（不啟動 MCP 伺服器）與 `disableAllHooks`，送 `initialize`，收到回應就關掉。用 `execstat.Command` 起在自己的行程群組，結束時先對群組送訊號再回收，時限 10 秒，同時最多 1 個。
 - `--setting-sources`：終端機 session 與 handoff 類 worker 用 `user,project,local`；其他 worker 用空字串；`confined` 帶 `--disable-slash-commands`，不問，直接回空的 `commands`。
-- 以（工作目錄, setting sources）快取 10 分鐘。同時來的相同請求共用一次的結果，包括失敗；之後再來的重新問。一個呼叫者離開不影響其他人。從等待到問完最多 15 秒。
+- 以（工作目錄, setting sources）快取 10 分鐘。同時來的相同請求共用一次的結果，包括失敗；之後再來的重新問。一個呼叫者離開不影響其他人。從等待到問完最多 15 秒。停止 daemon 時取消。
 - 回應裡的 `account` 等其他欄位不轉出、不寫 log。只解析要用的欄位。
 - 第一輪之前就問得到，所以不讀、也不快取 `system/init`。
 
@@ -65,7 +67,7 @@ GET /api/slash-commands?execution=<id>       worker
 - hook 已關，所以不會有 agent 狀態與通知。實測沒有留下對話紀錄檔，所以不進對話索引。
 - 做不到的：Claude Code 自己的 session 清單在那約 1 秒內仍看得到它；主機資源取樣為了不多花成本而不讀行程參數，剛好在那時取樣就會把它算成一個 session。
 
-拿不到清單時（舊 daemon、逾時、503）：App 和現在一樣，斜線一律擋。
+拿不到清單時（舊 daemon、逾時、任何錯誤碼）：App 和現在一樣，斜線一律擋。
 
 ## 3. 放行規則
 

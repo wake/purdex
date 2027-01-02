@@ -20,7 +20,7 @@ const SourcesUser = "user,project,local"
 
 const (
 	queryTimeout = 10 * time.Second
-	// exitGrace is how long the CLI gets to leave once stdin is closed, and how long Wait waits on a stderr still held open.
+	// exitGrace is how long the CLI gets to leave once stdin is closed.
 	exitGrace = 2 * time.Second
 	maxOutput = 4 << 20
 	requestID = "pdx-slash-commands"
@@ -64,9 +64,7 @@ func Query(ctx context.Context, o Options) (Answer, error) {
 	cmd.Dir = o.Cwd
 	cmd.Env = append([]string{}, o.Env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // ending it ends what it started
-	cmd.WaitDelay = exitGrace
-	var errBytes byteCount
-	cmd.Stderr = &errBytes
+	// stderr goes nowhere: a pipe for it would let whoever holds it delay Wait
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return Answer{}, fmt.Errorf("slash command query: %w", err)
@@ -106,16 +104,9 @@ func Query(ctx context.Context, o Options) (Answer, error) {
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
-		return Answer{}, fmt.Errorf("slash command query: %w; stderr %d bytes", err, errBytes)
+		return Answer{}, fmt.Errorf("slash command query: %w", err)
 	}
 	return answer, nil
-}
-
-type byteCount int
-
-func (c *byteCount) Write(p []byte) (int, error) {
-	*c += byteCount(len(p))
-	return len(p), nil
 }
 
 // readAnswer reads frames up to the response to requestID, maxOutput bytes at most.
