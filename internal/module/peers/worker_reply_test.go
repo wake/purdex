@@ -3,7 +3,6 @@ package peers
 import (
 	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 
 	ipeers "github.com/wake/purdex/internal/peers"
@@ -48,11 +47,28 @@ func TestSend_AWorkersReplyAddress(t *testing.T) {
 			if err := json.Unmarshal([]byte(line), &fr); err != nil {
 				t.Fatal(err)
 			}
-			if sock, _ := ccuds.FromSocket(fr.From); (sock == s.targetSock) != tc.inbox || strings.Contains(line, s.targetSock) != tc.inbox {
-				t.Errorf("frame = %s, want the sender's inbox in it: %v", line, tc.inbox)
+			wrap, ok := ccuds.Parse(fr.Message.Content)
+			if !ok {
+				t.Fatalf("content = %q, want a wrapper", fr.Message.Content)
 			}
-			if !strings.Contains(fr.Message.Content, `from-name="`+me+`"`) {
-				t.Errorf("content = %q, want the name %q", fr.Message.Content, me)
+			want := ""
+			if tc.inbox {
+				want = "uds:" + s.targetSock
+			}
+			if fr.From != want || wrap.From != want {
+				t.Errorf("from = %q, in the wrapper %q, want %q in both", fr.From, wrap.From, want)
+			}
+			if wrap.FromName != me {
+				t.Errorf("name = %q, want %q", wrap.FromName, me)
+			}
+			if name != "native" {
+				return
+			}
+			// the name it offers is where an answer goes: to the mailbox, not the process
+			s.m.mailboxWait = ipeers.MailboxWait
+			s.sendOK(ipeers.SendRequest{To: wrap.FromName, Text: "made-up answer", OriginInbox: p.sock})
+			if sent := tc.nex.sends(); len(sent) != 1 || sent[0].Text != "made-up answer" {
+				t.Errorf("the mailbox got %+v, want the answer", sent)
 			}
 		})
 	}
