@@ -321,8 +321,8 @@ describe('SessionSidebar in the slot', () => {
     expect(gap()!.style.width).toBe('308px')
   })
 
-  it.each([['a split tab', () => split], ['an unknown tab', () => undefined]])('%s keeps it in the pane', (_n, tab) => {
-    useTabStore.setState({ tabs: { 'tab-1': tab() } } as never)
+  it.each([['a split tab', () => ({ 'tab-1': split })], ['an unknown tab', () => ({})]])('%s keeps it in the pane', (_n, tabs) => {
+    useTabStore.setState({ tabs: tabs() } as never)
     openSidebarTab(P, B1, 'prompts')
     render(inSlot())
     expect(slot.childElementCount).toBe(0)

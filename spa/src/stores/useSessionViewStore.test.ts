@@ -7,6 +7,9 @@ import { emptyDraft, readDockDraft, writeDockDraft } from '../lib/conversations/
 import { isFolded, noteDeckPane, setOpen } from '../lib/conversations/fold-memory'
 import { readScrollMemo, writeScrollMemo } from '../lib/nex/transcript-scroll-memory'
 
+/** The cleanup looks once the write that caused it has finished (a microtask later). */
+const settle = () => Promise.resolve()
+
 beforeEach(() => {
   useTabStore.setState({ tabs: {}, tabOrder: [], activeTabId: null, visitHistory: [] })
   useSessionViewStore.setState({ byPane: {} })
@@ -97,7 +100,7 @@ describe('across windows', () => {
 })
 
 describe('cleanup when a tab or a pane goes away', () => {
-  it('drops the records of tabs that no longer exist, keeps the rest', () => {
+  it('drops the records of tabs that no longer exist, keeps the rest', async () => {
     const keep = createTab({ kind: 'dashboard' })
     const gone = createTab({ kind: 'dashboard' })
     installSessionViewCleanup()
@@ -106,22 +109,24 @@ describe('cleanup when a tab or a pane goes away', () => {
     setView(keep.id, keep.layout.type === 'leaf' ? keep.layout.pane.id : '', 'c', 'deck')
     setView(gone.id, gone.layout.type === 'leaf' ? gone.layout.pane.id : '', 'c', 'chat')
     useTabStore.setState({ tabs: { [keep.id]: keep } })
+    await settle()
     const keys = Object.keys(useSessionViewStore.getState().byPane)
     expect(keys).toHaveLength(1)
     expect(keys[0].startsWith(keep.id)).toBe(true)
   })
 
-  it('drops the record of a pane that left a tab that stays', () => {
+  it('drops the record of a pane that left a tab that stays', async () => {
     const tab = createTab({ kind: 'dashboard' })
     installSessionViewCleanup()
     useTabStore.setState({ tabs: { [tab.id]: tab } })
     useSessionViewStore.getState().setView(tab.id, 'no-such-pane', 'c', 'deck')
     // a layout write that keeps the tab: the stale pane record goes
     useTabStore.setState({ tabs: { [tab.id]: { ...tab } } })
+    await settle()
     expect(useSessionViewStore.getState().byPane).toEqual({})
   })
 
-  it('forgets what the pane\'s views kept in memory: unfolded parts and the scroll place', () => {
+  it('forgets what the pane\'s views kept in memory: unfolded parts and the scroll place', async () => {
     const tab = createTab({ kind: 'dashboard' })
     installSessionViewCleanup()
     useTabStore.setState({ tabs: { [tab.id]: tab } })
@@ -130,11 +135,12 @@ describe('cleanup when a tab or a pane goes away', () => {
     setOpen('gone-pane\0sess', 'k', true)
     writeScrollMemo('gone-pane', { scrollTop: 5, atBottom: false, view: 'deck', firstTurn: 1 })
     useTabStore.setState({ tabs: { [tab.id]: { ...tab } } })
+    await settle()
     expect(isFolded('gone-pane\0sess', 'k')).toBe(false)
     expect(readScrollMemo('gone-pane')).toBeUndefined()
   })
 
-  it('forgets the memory of a pane that was switched back to the terminal before it closed', () => {
+  it('forgets the memory of a pane that was switched back to the terminal before it closed', async () => {
     const tab = createTab({ kind: 'dashboard' })
     installSessionViewCleanup()
     useTabStore.setState({ tabs: { [tab.id]: tab } })
@@ -144,11 +150,12 @@ describe('cleanup when a tab or a pane goes away', () => {
     writeScrollMemo('closed-pane', { scrollTop: 5, atBottom: false, view: 'deck', firstTurn: 1 })
     expect(useSessionViewStore.getState().byPane).toEqual({})
     useTabStore.setState({ tabs: { [tab.id]: { ...tab } } })
+    await settle()
     expect(isFolded('closed-pane\0sess', 'k')).toBe(false)
     expect(readScrollMemo('closed-pane')).toBeUndefined()
   })
 
-  it('forgets the dock drafts of a pane that closed', () => {
+  it('forgets the dock drafts of a pane that closed', async () => {
     const tab = createTab({ kind: 'dashboard' })
     installSessionViewCleanup()
     useTabStore.setState({ tabs: { [tab.id]: tab } })
@@ -156,10 +163,11 @@ describe('cleanup when a tab or a pane goes away', () => {
     const asked = [{ question: 'q?', multiple: false, options: [{ label: '甲', description: '' }] }]
     writeDockDraft('dock-gone\0a1', { ...emptyDraft(asked), picks: [{ chosen: ['甲'], other: '' }] })
     useTabStore.setState({ tabs: { [tab.id]: { ...tab } } })
+    await settle()
     expect(readDockDraft('dock-gone\0a1', asked).picks[0].chosen).toEqual([])
   })
 
-  it('keeps the memory of a pane that is still in a tab', () => {
+  it('keeps the memory of a pane that is still in a tab', async () => {
     const tab = createTab({ kind: 'dashboard' })
     const paneId = tab.layout.type === 'leaf' ? tab.layout.pane.id : ''
     installSessionViewCleanup()
@@ -167,22 +175,24 @@ describe('cleanup when a tab or a pane goes away', () => {
     noteDeckPane(paneId)
     setOpen(`${paneId}\0sess`, 'k', true)
     useTabStore.setState({ tabs: { [tab.id]: { ...tab } } })
+    await settle()
     expect(isFolded(`${paneId}\0sess`, 'k')).toBe(true)
   })
 
-  it('does not wipe the records while the tab store has not hydrated yet', () => {
+  it('does not wipe the records while the tab store has not hydrated yet', async () => {
     const hydrated = vi.spyOn(useTabStore.persist, 'hasHydrated').mockReturnValue(false)
     try {
       installSessionViewCleanup()
       useSessionViewStore.getState().setView('t1', 'p1', 'c', 'deck')
       useTabStore.setState({ tabs: {}, tabOrder: ['x'] })
+      await settle()
       expect(Object.keys(useSessionViewStore.getState().byPane)).toHaveLength(1)
     } finally {
       hydrated.mockRestore()
     }
   })
 
-  it('when hydration ends with an empty tab world, the records it left behind go', () => {
+  it('when hydration ends with an empty tab world, the records it left behind go', async () => {
     let finish: (() => void) | undefined
     const hydrated = vi.spyOn(useTabStore.persist, 'hasHydrated').mockReturnValue(false)
     const onFinish = vi.spyOn(useTabStore.persist, 'onFinishHydration').mockImplementation((cb) => {
@@ -193,8 +203,11 @@ describe('cleanup when a tab or a pane goes away', () => {
       installSessionViewCleanup()
       useSessionViewStore.getState().setView('t1', 'p1', 'c', 'deck')
       useTabStore.setState({ tabs: {}, tabOrder: ['x'] }) // skipped: not hydrated yet
+      await settle()
       expect(Object.keys(useSessionViewStore.getState().byPane)).toHaveLength(1)
+      hydrated.mockReturnValue(true) // as persist does before it tells its listeners
       finish!()
+      await settle()
       expect(useSessionViewStore.getState().byPane).toEqual({})
     } finally {
       hydrated.mockRestore()
@@ -202,12 +215,13 @@ describe('cleanup when a tab or a pane goes away', () => {
     }
   })
 
-  it('closing the last tab clears its records', () => {
+  it('closing the last tab clears its records', async () => {
     const only = createTab({ kind: 'dashboard' })
     installSessionViewCleanup()
     useTabStore.setState({ tabs: { [only.id]: only } })
     useSessionViewStore.getState().setView(only.id, only.layout.type === 'leaf' ? only.layout.pane.id : '', 'c', 'chat')
     useTabStore.setState({ tabs: {} })
+    await settle()
     expect(useSessionViewStore.getState().byPane).toEqual({})
   })
 })

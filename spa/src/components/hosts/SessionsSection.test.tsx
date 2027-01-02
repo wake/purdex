@@ -26,6 +26,7 @@ vi.mock('../../stores/useTabStore', () => ({
       worldEpoch: 0,
     }),
     subscribe: () => () => {},
+    persist: { onFinishHydration: () => () => {} },
   },
 }))
 

@@ -1404,6 +1404,8 @@ describe('applySectionToStores — a local profile (slave) is on screen', () => 
 
   it.each(['workspaces', 'tabs.wa', 'settings'] as const)('%s while the master world is UNSETTLED: busy, nothing written, the lock released', async (key) => {
     parkMasterShowSlave()
+    // Whoever watches the open tabs asks storage once about a mismatch: a read, which `countWrites` would take for the apply's.
+    for (const store of [useTabStore, useWorkspaceStore, useLocalProfilesStore]) vi.spyOn(store.persist, 'rehydrate').mockResolvedValue(undefined)
     useWorkspaceStore.setState({ worldEpoch: 0 }) // the workspace store's rehydrate has not arrived
     const payloads = { workspaces: { order: [], workspaces: {} }, 'tabs.wa': { order: [], tabs: {} }, settings: {} }
     let outcome: unknown
