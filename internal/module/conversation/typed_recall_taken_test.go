@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"os"
 	"strconv"
 	"sync"
 	"testing"
@@ -107,13 +108,27 @@ func TestRecallTaken_BySessionAndBounded(t *testing.T) {
 	if !tk.pending("s1", queue, now) {
 		t.Fatal("its own rows must be pending")
 	}
-	if tk.pending("s1", nil, now) || tk.pending("s1", queue, now) {
-		t.Fatal("rows that left the queue are forgotten")
+	if tk.pending("s1", nil, now) || !tk.pending("s1", queue, now) {
+		t.Fatal("a look that misses the rows must not forget them")
 	}
-	tk.put("old", taken, now)
-	tk.put("new", taken, now.Add(recallTakenTTL))
-	if _, ok := tk.m["old"]; ok || len(tk.m) != 1 {
-		t.Fatalf("expired sessions stay: %v", tk.m)
+	tk.put("s1", []recalledRow{{At: 2, Text: "b"}}, now.Add(10*time.Second))
+	second := []ccnorm.Queued{{At: 2, Text: "b", Source: ccnorm.QueuedUser}}
+	for _, c := range []struct {
+		after        time.Duration
+		first, later bool
+	}{{10 * time.Second, true, true}, {recallTakenTTL, false, true}, {recallTakenTTL + 10*time.Second, false, false}} {
+		at := now.Add(c.after)
+		if got, got2 := tk.pending("s1", queue, at), tk.pending("s1", second, at); got != c.first || got2 != c.later {
+			t.Fatalf("after %v: first %v second %v, want %v %v", c.after, got, got2, c.first, c.later)
+		}
+	}
+	tk.put("s1", taken, now.Add(recallTakenTTL))
+	if n := len(tk.m["s1"]); n != 2 {
+		t.Fatalf("s1 holds %d batches, want the unexpired two", n)
+	}
+	tk.put("new", taken, now.Add(3*recallTakenTTL))
+	if _, ok := tk.m["s1"]; ok || len(tk.m) != 1 {
+		t.Fatalf("expired sessions stay: %d", len(tk.m))
 	}
 	var wg sync.WaitGroup
 	for i := range 8 {
@@ -127,4 +142,38 @@ func TestRecallTaken_BySessionAndBounded(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+// rewrite replaces the transcript's queue rows, as a look that reads another state of the file sees it.
+func (re *recallEnv) rewrite(t *testing.T, rows ...string) {
+	t.Helper()
+	data := idleTurns(1)
+	for _, r := range rows {
+		data += r + "\n"
+	}
+	if err := os.WriteFile(re.path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A look that does not see the taken rows proves nothing: they block again if they come back in time, also after a
+// later recall.
+func TestRecall_TakenRowsThatComeBackStillBlock(t *testing.T) {
+	a, b := queueRowAt("enqueue", "a", 100), queueRowAt("enqueue", "b", 101)
+	re, _ := takenEnv(t, "a", a)
+	re.rewrite(t)
+	errOf(t, re.recall("r2"), 409, "nothing_queued")
+	re.rewrite(t, a)
+	errOf(t, re.recall("r3"), 429, "busy")
+	if re.upCount() != 1 {
+		t.Fatalf("Up pressed %d times", re.upCount())
+	}
+	re.rewrite(t, b)
+	re.popped = "b"
+	re.ok(t, re.recall("r4"), "b")
+	re.rewrite(t, a)
+	errOf(t, re.recall("r5"), 429, "busy")
+	if re.upCount() != 2 {
+		t.Fatalf("Up pressed %d times", re.upCount())
+	}
 }

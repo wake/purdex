@@ -1,7 +1,6 @@
 package conversation
 
 import (
-	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -65,10 +64,10 @@ func (l *recallLedger) put(key string, status int, a typedAnswer, now time.Time)
 	l.m[key] = recallRow{status, a, now}
 }
 
-// recallTaken: by session id, the rows a recall just brought back, which the transcript may not show as popped yet.
+// recallTaken: by session id, the rows each recent recall brought back, which the transcript may not show as popped yet.
 type recallTaken struct {
 	mu sync.Mutex
-	m  map[string]takenSet
+	m  map[string][]takenSet
 }
 
 type takenSet struct {
@@ -76,29 +75,33 @@ type takenSet struct {
 	until time.Time
 }
 
-// pending reports that the queue still shows a row taken from sid; the record is dropped once none does or it expired.
+// pending reports that the queue shows a row taken from sid within recallTakenTTL. It forgets nothing: a look that misses
+// the rows (a transcript being rewritten or moved) does not show that the pop was written.
 func (t *recallTaken) pending(sid string, queue []ccnorm.Queued, now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	set, ok := t.m[sid]
-	if ok && now.Before(set.until) && slices.ContainsFunc(queue, func(q ccnorm.Queued) bool {
-		return slices.ContainsFunc(set.rows, func(r recalledRow) bool { return r.At == q.At && r.Text == trimQueued(q.Text) })
-	}) {
-		return true
-	}
-	delete(t.m, sid)
-	return false
+	return slices.ContainsFunc(t.m[sid], func(s takenSet) bool {
+		return now.Before(s.until) && slices.ContainsFunc(queue, func(q ccnorm.Queued) bool {
+			return slices.ContainsFunc(s.rows, func(r recalledRow) bool { return r.At == q.At && r.Text == trimQueued(q.Text) })
+		})
+	})
 }
 
-// put remembers the rows and drops every session's expired record.
+// put adds one recall's rows and drops every session's expired ones.
 func (t *recallTaken) put(sid string, rows []recalledRow, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.m == nil {
-		t.m = map[string]takenSet{}
+		t.m = map[string][]takenSet{}
 	}
-	maps.DeleteFunc(t.m, func(_ string, s takenSet) bool { return !now.Before(s.until) })
-	t.m[sid] = takenSet{rows, now.Add(recallTakenTTL)}
+	for id, sets := range t.m {
+		if sets = slices.DeleteFunc(sets, func(s takenSet) bool { return !now.Before(s.until) }); len(sets) == 0 {
+			delete(t.m, id)
+		} else {
+			t.m[id] = sets
+		}
+	}
+	t.m[sid] = append(t.m[sid], takenSet{rows, now.Add(recallTakenTTL)})
 }
 
 // recallTakenTTL: in 9 measured Ups popAll reached the transcript within 4 s (Claude Code 2.1.358, idle host); the rest is
