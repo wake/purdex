@@ -114,10 +114,13 @@ func (n *Normalizer) removeBare() bool {
 	return i >= 0
 }
 
+// otherSender: both name their sender and the names differ.
+func otherSender(a, b qEntry) bool { return a.From != "" && b.From != "" && a.From != b.From }
+
 // queueRemove pairs a remove row with its enqueue: by normalised content, then (peers) by body, then (notices) the
 // oldest notice: an unmatched notice remove had one queued 33 of 33 times, a peer or user one its own kind 0 of 5037. Then the oldest
 // contentless entry (common, so ahead of the guess that follows), then the oldest entry of
-// the same source class — Claude Code absorbs queued commands in FIFO order. Measured on the 60 largest local
+// the same source class — Claude Code absorbs queued commands in FIFO order. Neither peer step takes another sender's message. Measured on the 60 largest local
 // transcripts: 1413 of 1428 removes match exactly, 14 of the other 15 match by peer body (the wrapper is re-serialised,
 // e.g. the enqueued one carries a hop-chain attribute), the last one needs the fallback.
 func (n *Normalizer) queueRemove(text string) {
@@ -130,7 +133,7 @@ func (n *Normalizer) queueRemove(text string) {
 	}
 	if want.Source == QueuedPeer {
 		for i, q := range n.queue {
-			if q.Source == QueuedPeer && q.body == want.body {
+			if q.Source == QueuedPeer && q.body == want.body && !otherSender(q, want) {
 				n.removeAt(i)
 				return
 			}
@@ -150,7 +153,7 @@ func (n *Normalizer) queueRemove(text string) {
 	// queued is worse than briefly showing a delivered one.
 	idx, count := -1, 0
 	for i, q := range n.queue {
-		if q.Source == want.Source {
+		if q.Source == want.Source && !otherSender(q, want) {
 			count++
 			if idx < 0 {
 				idx = i

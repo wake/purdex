@@ -134,3 +134,49 @@ func TestPeerRule_PopAllTakesAQuotedExampleAlone(t *testing.T) {
 		t.Fatalf("queued = %v", got)
 	}
 }
+
+// A remove never takes a message that names another sender; without a name on either side the body alone decides.
+func TestPeerRule_RemoveKeepsAnotherSendersMessage(t *testing.T) {
+	from := func(name, extra string) string {
+		if name != "" {
+			extra = ` from-name="` + name + `"` + extra
+		}
+		return "<cross-session-message" + extra + ">\nsame\n</cross-session-message>"
+	}
+	in := func(name string) string { return from(name, ` hop-chain="h"`) } // so that no remove matches in full
+	for name, c := range map[string]struct {
+		rows []string // enqueued; "" stands for a row with no content
+		rm   string
+		want []string // the senders left
+	}{
+		"takes the sender's own":    {[]string{in("a"), in("b")}, "b", []string{"a"}},
+		"only another's is queued":  {[]string{in("a")}, "b", []string{"a"}},
+		"a contentless row instead": {[]string{in("a"), ""}, "b", []string{"a"}},
+		"the remove names no one":   {[]string{in("a")}, "", nil},
+		"the entry names no one":    {[]string{in("")}, "b", nil},
+	} {
+		n := norm(t)
+		for i, row := range c.rows {
+			if row == "" {
+				feed(t, n, qop(float64(i+1), "enqueue"))
+			} else {
+				feed(t, n, qin(float64(i+1), "enqueue", row))
+			}
+		}
+		feed(t, n, qin(5, "remove", from(c.rm, "")))
+		var left []string
+		for _, q := range queuedOf(n) {
+			left = append(left, q.From)
+		}
+		if !reflect.DeepEqual(left, c.want) {
+			t.Errorf("%s: left = %v, want %v", name, left, c.want)
+		}
+		// the contentless row is the one that went: a dequeue then takes the other sender's message and nothing is left over
+		if name == "a contentless row instead" {
+			feed(t, n, qop(6, "dequeue"), qop(7, "dequeue"))
+			if got := n.Stats().Skipped["queue:dequeue-empty"]; got != 1 {
+				t.Errorf("%s: dequeue-empty = %d, want 1", name, got)
+			}
+		}
+	}
+}
