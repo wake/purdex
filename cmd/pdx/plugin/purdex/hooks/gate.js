@@ -278,6 +278,7 @@ export function entryCandidates(command) {
   let ok = true
   let cded = false // a cd has changed the directory: from here on only `&&` carries it
   let prevEnd = 0
+  const names = !command.includes('`') // what stands in backticks is read as words: a piece of a value could pass for a name
   // names of the exports that surely ran in this shell: `held` through `;`, a newline and `&&`; `chained` (an export that itself
   // follows `&&`) only while `&&` goes on. After a control word no more are counted.
   let held = []
@@ -290,7 +291,8 @@ export function entryCandidates(command) {
     const first = prevEnd === 0
     const gap = command.slice(prevEnd, c.at).replace(/^(?:[ \t]|\\\n)+/, '')
     const link = gap.includes('|') ? 'unknown' : gap.startsWith('&&') || (first && gap.includes('&&')) ? 'and' : first || /^[;\n]/.test(gap) ? 'seq' : 'unknown'
-    if (link !== 'and') chained = []
+    // `&& A=1; `: a segment of assignments alone stood between, and the `&&` ended with it
+    if (link !== 'and' || /[;\n]/.test(gap.replace(/\\\n/g, '').replace(/^&&\s*/, ''))) chained = []
     if (link === 'unknown') held = []
     prevEnd = c.end
     if (base(c.first) === 'cd') {
@@ -304,7 +306,7 @@ export function entryCandidates(command) {
       (link === 'and' ? chained : held).push(...c.argv.slice(1).filter((w) => ASSIGN.test(w)).map(assignedName))
     }
     if (!TOOLS.has(base(c.first)) && !isGatedBin(c)) continue
-    out.push({ ...c, cwd, ok, env: [...new Set([...held, ...chained, ...c.assigned])], key: JSON.stringify([cwd, c.argv]) })
+    out.push({ ...c, cwd, ok, env: names ? [...new Set([...held, ...chained, ...c.assigned])] : [], key: JSON.stringify([cwd, c.argv]) })
   }
   return out
 }
@@ -344,9 +346,12 @@ const pdxTest = (cfg, c, a) => {
   return sq(cfg.bin) + ' test' + envFlags(a.queued === true ? [] : c.env) + ' ' + word(a.task) + (args.length ? (args.some((x) => x.startsWith('-')) ? ' -- ' : ' ') + args.map(word).join(' ') : '')
 }
 
-// queuedNote names what the call sets for commands that now go to the queue, where it does not arrive. Names only, never a value.
-const queuedNote = (names) => 'Purdex mod：排隊的工作拿不到這次呼叫設定的環境變數：' + names.join('、') + '。需要它們時，先看能不能縮到在本機跑的 task（例如單一套件或單一檔案），直接打就會帶上；' +
-  '不能縮就改打 ' + names.map((n) => n + '=… ').join('') + 'pdx test --adhoc' + envFlags(names) + ' -- <指令>（占 heavy 名額，只在本機跑）。'
+// queuedNote names what the call sets for a command that now goes to the queue, where it does not arrive. Names only, never a value.
+const queuedNote = (task, names) => {
+  const set = names.map((n) => n + '=… ').join('') + 'pdx test'
+  return 'Purdex mod：' + task + ' 要排佇列，拿不到這次呼叫設定的環境變數：' + names.join('、') + '。需要它們時，先看能不能縮到在本機跑的 task（例如單一套件或單一檔案）：' + set + envFlags(names) + ' <task> <參數>；' +
+    '不能縮就用 ' + set + ' --adhoc' + envFlags(names) + ' -- <指令>（占 heavy 名額，只在本機跑）。'
+}
 
 // planEntry is what the entry makes of a call: { deny } to refuse it, or { command, background, notes } (notes only when nothing
 // is replaced), or null for nothing to do. The replacement is not made when it would change the permission verdict.
@@ -393,8 +398,8 @@ async function planEntry($, e, cfg, wasBackground) {
     const [b2, a2] = await Promise.all([verdict($, e.command, false), verdict($, command, true)])
     if (b2 !== null && b2 === a2) background = true
   }
-  const lost = [...new Set(rewrites.filter((r) => r.a.queued === true).sort((x, y) => x.c.at - y.c.at).flatMap((r) => r.c.env))]
-  if (lost.length) notes.unshift(queuedNote(lost))
+  // (the rewrites stand last to first here)
+  for (const n of new Set(rewrites.filter((r) => r.a.queued === true && r.c.env.length).map((r) => queuedNote(r.a.task, r.c.env)))) notes.unshift(n)
   const onlyAdhoc = rewrites.every((r) => r.adhoc)
   notes.unshift((onlyAdhoc
     ? 'Purdex mod 依這個 repo 的 .wwd/tasks.toml（[entry].mode = rewrite）把沒有對應 task 的測試／建置指令改成 pdx test --adhoc 執行（占用 heavy 名額，不是 task），實際執行的是：'
