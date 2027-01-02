@@ -59,7 +59,7 @@ GET /api/slash-commands?execution=<id>       worker
 
 **問清單的行程不能變成一個 session**：不出現在 peers、側欄、對話索引、agent 狀態，不配名，不發通知。
 
-- daemon 起行程後立刻記下 pid，`internal/peers/registry.go:311` 的 `ReadRegistryDiag` 略過它，行程收掉後才移除記錄。peers、配名、來源判斷都從這裡讀，只改一處。
+- daemon 起行程後立刻記下 pid，`internal/peers/registry.go:311` 的 `ReadRegistryDiag` 略過它，行程收掉後就移除記錄（pid 可能被重用，不能留著誤略過真的 session）。peers、配名、來源判斷都從這裡讀，只改一處。
 - 不用 `entrypoint` 判斷：它是 `sdk-cli`，真的 worker 也是。
 - hook 已關，所以不會有 agent 狀態與通知。實測沒有留下對話紀錄檔，所以不進對話索引。
 - 做不到的：Claude Code 自己的 session 清單在那約 1 秒內仍看得到它。
@@ -140,13 +140,14 @@ Purdex 要跟著改的三處：
 
 | PR | 內容 | 要部署 | 新 App 配舊 daemon | 舊 App 配新 daemon |
 |---|---|---|---|---|
-| 1 | daemon：端點、放行規則、`typed_submit` 放行、共用 fixture | daemon | — | 斜線仍由 App 擋，和現在相同 |
+| 1a | daemon：問清單、快取、放行規則、端點、共用 fixture | daemon | — | 沒有人用這個端點 |
+| 1b | daemon：`typed_submit` 放行 | daemon | — | 斜線仍由 App 擋，和現在相同 |
 | 2 | SPA：輸入框清單、依清單放行（終端機與 worker） | App | 404，斜線一律擋 | 同上 |
 | 3 | SPA：worker 執行中插話 | App | 看 capabilities，沒有就照舊 | 照舊 |
 | 4 | 升 Nexen pin、三處跟改、worker 的模型與強度選項 | daemon＋App | 沒有能力旗標，維持純文字 | 照舊顯示 |
 | 5 | 終端機的模型與強度選項。先不排，等 §8 | 屆時定 | | |
 
-外掛與 wwd 都不用換。PR 3 不依賴 1、2。PR 4 等 Nexen 出版。每張 ≤ 800 行或 ≤ 20 檔；PR 1 超過就把 `typed_submit` 拆出去。
+外掛與 wwd 都不用換。PR 3 不依賴 1、2。PR 4 等 Nexen 出版。每張 ≤ 800 行或 ≤ 20 檔。
 
 ### 測試
 
