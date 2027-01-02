@@ -7,6 +7,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/wake/purdex/internal/wwd/manifest"
+	"github.com/wake/purdex/internal/wwd/submit"
 )
 
 func purdexRoot(t *testing.T) string {
@@ -14,6 +17,19 @@ func purdexRoot(t *testing.T) string {
 	root, err := filepath.Abs("../../..")
 	require.NoError(t, err)
 	return root
+}
+
+// matchPurdex is Match in this repository, with its manifest read from the tree: the workspace of a queued job may have no .git.
+func matchPurdex(t *testing.T, cwd string, argv []string) Result {
+	t.Helper()
+	root := purdexRoot(t)
+	m, err := manifest.Load(filepath.Join(root, submit.ManifestPath))
+	require.NoError(t, err)
+	canon := normalize(argv)
+	if !isFamily(canon) {
+		return Result{Action: ActionNone}
+	}
+	return decide(root, cwd, canon, m)
 }
 
 // With the purdex manifest as it is, the commands of the S2-b0b report (mlab, 764): a recursive pattern is not "a package", so it must never
@@ -39,7 +55,7 @@ func TestMatch_RecursivePatternsAreNotLocal(t *testing.T) {
 		"-json -failfast -parallel=2 do not either":                      {[]string{"go", "test", "-json", "-failfast", "-parallel=2", "./internal/wwd/wire/"}, "go-pkg", []string{"./internal/wwd/wire/"}, false},
 		"-count=1 -v on the whole tree is still go-all":                  {[]string{"go", "test", "-count=1", "-v", "./..."}, "go-all", nil, true},
 	} {
-		r := Match(root, c.argv)
+		r := matchPurdex(t, root, c.argv)
 		assert.Equal(t, ActionRewrite, r.Action, name)
 		assert.Equal(t, c.task, r.Task, name)
 		assert.Equal(t, c.args, r.Args, name)
@@ -59,7 +75,7 @@ func TestMatch_RunFlagsAreReplacedByTheTasksOwnValues(t *testing.T) {
 		"both, and -count":                     {"go", "test", "-p", "1", "-timeout", "1h", "-count=2", "./..."},
 		"-json (the task has it) with a value": {"go", "test", "-json=false", "./..."},
 	} {
-		r := Match(root, argv)
+		r := matchPurdex(t, root, argv)
 		assert.Equal(t, ActionRewrite, r.Action, name)
 		assert.Equal(t, "go-all", r.Task, name)
 		assert.True(t, r.Queued, name)
@@ -79,13 +95,13 @@ func TestMatch_DoubleDashFlagsAreTheSameFlags(t *testing.T) {
 		"-test.count=1 (alias)": {"go", "test", "-test.count=1", "./..."},
 		"--test.timeout=5m":     {"go", "test", "--test.timeout=5m", "./..."},
 	} {
-		r := Match(root, argv)
+		r := matchPurdex(t, root, argv)
 		assert.Equal(t, ActionRewrite, r.Action, name)
 		assert.Equal(t, "go-all", r.Task, name)
 		assert.True(t, r.Queued, name)
 	}
 	// the full e2e command, spelled with double dashes, is still the e2e task
-	e2e := Match(root, []string{"go", "test", "--tags", "e2e", "--run", "TestE2E", "--count=1", "--timeout", "20m", "./cmd/wwd/"})
+	e2e := matchPurdex(t, root, []string{"go", "test", "--tags", "e2e", "--run", "TestE2E", "--count=1", "--timeout", "20m", "./cmd/wwd/"})
 	assert.Equal(t, "e2e", e2e.Task)
 	// ... and what picks what runs cannot be left out by writing it with two dashes
 	for name, argv := range map[string][]string{
@@ -95,13 +111,13 @@ func TestMatch_DoubleDashFlagsAreTheSameFlags(t *testing.T) {
 		"-test.tags is -tags":                             {"go", "test", "-test.tags", "e2e", "./cmd/wwd/"},
 		"--race on the whole tree is go-race, not go-all": {"go", "test", "--race", "./..."},
 	} {
-		r := Match(root, argv)
+		r := matchPurdex(t, root, argv)
 		assert.NotEqual(t, "e2e", r.Task, name)
 		assert.NotEqual(t, "go-all", r.Task, name)
 		assert.NotEqual(t, "go-pkg", r.Task, name)
 	}
 	// a lone -- ends the flags: what follows is not a flag, and nothing after it is rewritten
-	assert.NotEqual(t, "go-all", Match(root, []string{"go", "test", "--", "--count=1", "./..."}).Task)
+	assert.NotEqual(t, "go-all", matchPurdex(t, root, []string{"go", "test", "--", "--count=1", "./..."}).Task)
 }
 
 // The value of a flag that takes one is its value, whatever it looks like: `-run ./...` runs the tests matching that regexp in the current
@@ -123,7 +139,7 @@ func TestMatch_TheHintDoesNotTakeAFlagValueForAPackage(t *testing.T) {
 		"-C (a build flag)":              {"go", "test", "-C", "./..."},
 		"-pgo (a build flag)":            {"go", "test", "-pgo", "./..."},
 	} {
-		r := Match(root, argv)
+		r := matchPurdex(t, root, argv)
 		assert.NotEqual(t, "go-all", r.Hint, name+": ./... is a value here, not the whole tree")
 	}
 }
@@ -140,11 +156,11 @@ func TestMatch_OnlyTestFlagsTakeTheTestPrefix(t *testing.T) {
 		"-test.nosuchflag":              {"go", "test", "-test.nosuchflag", "./internal/wwd/entry/"},
 		"--test.p (two dashes) neither": {"go", "test", "--test.p", "1", "./internal/wwd/entry/"},
 	} {
-		r := Match(root, argv)
+		r := matchPurdex(t, root, argv)
 		assert.NotEqual(t, ActionRewrite, r.Action, name+": an unknown flag is not read as a run-only one and dropped")
 	}
 	// the flags that do take the prefix still do
-	r := Match(root, []string{"go", "test", "-test.v", "-test.count=1", "./internal/wwd/entry/"})
+	r := matchPurdex(t, root, []string{"go", "test", "-test.v", "-test.count=1", "./internal/wwd/entry/"})
 	assert.Equal(t, "go-pkg", r.Task)
 	assert.Equal(t, ActionRewrite, r.Action)
 }
@@ -159,20 +175,20 @@ func TestMatch_FlagsThatChangeWhatRunsAreNotIgnored(t *testing.T) {
 		"-shuffle on a package":       {"go", "test", "-shuffle=on", "./internal/wwd/wire/"},
 		"-run on a recursive pattern": {"go", "test", "-run", "TestX", "./internal/..."},
 	} {
-		r := Match(root, argv)
+		r := matchPurdex(t, root, argv)
 		assert.NotEqual(t, ActionRewrite, r.Action, name+": must not become a task that runs something else")
 		assert.NotEmpty(t, r.Hint, name)
 		assert.NotEqual(t, "e2e", r.Hint, name+": the hint must name a task that is near the command")
 	}
 	// the mode of the purdex manifest is rewrite: an undeclared command is an ad-hoc job, here, on a heavy slot
-	assert.Equal(t, ActionAdhoc, Match(root, []string{"go", "test", "-run", "TestX", "./..."}).Action)
+	assert.Equal(t, ActionAdhoc, matchPurdex(t, root, []string{"go", "test", "-run", "TestX", "./..."}).Action)
 }
 
 // The hint is the task nearest to the command: its plain words agree the longest. A flag of the command that only says how to run, and the
 // flags of the task, are not words of that comparison.
 func TestMatch_TheHintIsTheNearestTask(t *testing.T) {
 	root := purdexRoot(t)
-	assert.Equal(t, "go-all", Match(root, []string{"go", "test", "-run", "TestX", "-count=1", "./..."}).Hint)
+	assert.Equal(t, "go-all", matchPurdex(t, root, []string{"go", "test", "-run", "TestX", "-count=1", "./..."}).Hint)
 }
 
 // The guard on the purdex manifest: whatever the recursive pattern, it never comes out as a task that does not go through the queue.
@@ -182,7 +198,7 @@ func TestMatch_NoRecursivePatternIsEverLocal(t *testing.T) {
 	for _, p := range patterns {
 		for _, flags := range [][]string{nil, {"-count=1"}, {"-v"}, {"-race"}, {"-p", "2", "-timeout", "1m"}} {
 			argv := append(append([]string{"go", "test"}, flags...), p)
-			r := Match(root, argv)
+			r := matchPurdex(t, root, argv)
 			if r.Action == ActionRewrite {
 				assert.True(t, r.Queued, strings.Join(argv, " ")+" became the local task "+r.Task)
 			}

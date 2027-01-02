@@ -7,7 +7,7 @@ import (
 
 func TestAdHocTaskIsTheCallersWordsAsTheWholeArgv(t *testing.T) {
 	task := AdHocTask()
-	if !task.Local.Permits(0) || !task.Local.Permits(500) {
+	if !task.Local.Permits(nil) || !task.Local.Permits(make([]string, 500)) {
 		t.Fatal("an undeclared command must be able to take the local lane with any number of words")
 	}
 	argv, err := task.Render([]string{"go", "test", "-run", "X y", "./a"}, RenderEnv{Workspace: "/w"})

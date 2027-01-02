@@ -88,7 +88,7 @@ func matchTask(root, cwd string, cmd []string, t *manifest.Task) ([]string, bool
 		}
 		// a task that only ever runs here (go-pkg) is for packages by name: a pattern that expands (./internal/...) is not one package, and
 		// run here it would be the suite of a tree on a light slot. It is the queued tasks' (go-changed, go-all).
-		if t.Args == manifest.ArgsPackages && Recursive(a) && t.Local.Allowed && t.Local.Max < 0 {
+		if t.Args == manifest.ArgsPackages && manifest.Recursive(a) && t.Local.Allowed && t.Local.Max < 0 {
 			return nil, false
 		}
 		conv, ok := convertArg(t.Args, root, taskDir, cwd, a)
@@ -130,9 +130,6 @@ func mayBeLeftOut(name string, tw, owned []string) bool {
 // vitestHowFlags are the flags of vitest that only say how to run or how to report: the reporter, the number of workers, the single run of a
 // watcher (`vitest related --run`), quiet output. The output file is the worker's own (also in the task's owned flags).
 var vitestHowFlags = map[string]bool{"--reporter": true, "--outputFile": true, "--maxWorkers": true, "--run": true, "--silent": true}
-
-// Recursive says whether a package argument is a pattern that expands to many packages (`./internal/...`, `...`).
-func Recursive(a string) bool { return strings.Contains(a, "...") }
 
 // wholeTree says whether a package argument is the whole tree of the repository.
 func wholeTree(a string) bool { return a == "./..." || a == "..." }

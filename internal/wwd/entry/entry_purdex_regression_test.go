@@ -48,7 +48,7 @@ func TestMatch_ThePurdexCommandsOfEveryDayDoNotMove(t *testing.T) {
 		{"not a family command", root, []string{"sh", "scripts/release-gate_test.sh"}, want{ActionNone, "", nil, false}},
 	}
 	for _, c := range cases {
-		r := Match(c.cwd, c.cmd)
+		r := matchPurdex(t, c.cwd, c.cmd)
 		assert.Equal(t, c.want.action, r.Action, c.name)
 		assert.Equal(t, c.want.task, r.Task, c.name)
 		assert.Equal(t, c.want.args, r.Args, c.name)
