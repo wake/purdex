@@ -48,7 +48,7 @@ var _ PaneKeySender = (*tmux.RealExecutor)(nil)
 type typedDeps struct {
 	q        TypedQueue
 	sessions SessionLookup
-	owners   agent.OwnerResolver
+	owners   agent.SessionOwnerSource
 	panes    OwnerSource // every confirmed live pane of a session id: the pane-identity check
 	keys     PaneKeySender
 }
@@ -132,7 +132,7 @@ func (m *Module) typedDeps() *typedDeps {
 	if svc, found = m.core.Registry.Get(agent.OwnerResolverKey); !found {
 		return nil
 	}
-	if d.owners, ok = svc.(agent.OwnerResolver); !ok {
+	if d.owners, ok = svc.(agent.SessionOwnerSource); !ok {
 		return nil
 	}
 	if svc, found = m.core.Registry.Get(agentKey); !found {

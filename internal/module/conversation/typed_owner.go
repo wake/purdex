@@ -8,7 +8,12 @@ import (
 
 // resolveClaudeOwner finds the Claude Code frame that owns the tmux session; it answers the refusal itself when there is none.
 func (m *Module) resolveClaudeOwner(w http.ResponseWriter, r *http.Request, td *typedDeps, code string) (agent.PaneOwner, bool) {
-	owner, found, err := td.owners.ResolveSessionOwner(r.Context(), code)
+	owners, err := td.owners.SessionOwners(r.Context(), code)
+	var owner agent.PaneOwner
+	found := len(owners) > 0
+	if found {
+		owner = owners[0]
+	}
 	switch {
 	case err != nil:
 		fail(w, http.StatusServiceUnavailable, "owner_lookup_failed")

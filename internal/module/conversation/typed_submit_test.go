@@ -234,8 +234,11 @@ type tResolver struct {
 	owner agent.PaneOwner
 }
 
-func (r tResolver) ResolveSessionOwner(context.Context, string) (agent.PaneOwner, bool, error) {
-	return r.owner, r.found, nil
+func (r tResolver) SessionOwners(context.Context, string) ([]agent.PaneOwner, error) {
+	if !r.found {
+		return nil, nil
+	}
+	return []agent.PaneOwner{r.owner}, nil
 }
 
 // tFlip answers `first` once, then `then` for ever (the owner moved while the request waited for the locks).
@@ -245,14 +248,14 @@ type tFlip struct {
 	n           int
 }
 
-func (r *tFlip) ResolveSessionOwner(context.Context, string) (agent.PaneOwner, bool, error) {
+func (r *tFlip) SessionOwners(context.Context, string) ([]agent.PaneOwner, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.n++
 	if r.n == 1 {
-		return r.first, true, nil
+		return []agent.PaneOwner{r.first}, nil
 	}
-	return r.then, true, nil
+	return []agent.PaneOwner{r.then}, nil
 }
 
 // tPanes is the confirmed live panes of the session (the identity check).
