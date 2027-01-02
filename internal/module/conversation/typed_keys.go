@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -8,7 +9,9 @@ import (
 )
 
 // keysSubmit is the no-mod fallback (M4): blind typing into the owner pane, marked mode "keys". Allowed only when the light
-// is `idle` (not running, not waiting) and no owner was seen for keysAfter (10 s).
+// is `idle` (not running, not waiting) and no owner was seen for keysAfter (10 s), and only into a Claude Code that is in its
+// terminal's foreground (409 not_in_front; 503 when that cannot be told): a suspended one looks the same and the shell would
+// take the text. Nothing is typed or remembered then, so the same id may be sent again.
 //
 // Typing scheme, measured on Claude Code 2.1.296 (2026-10-11, isolated tmux server, spec docs/specs/2026-10-11-keystroke-submit-spec.md
 // §2): text and Enter in ONE send-keys call are read as a paste and the Enter is swallowed (a single line of 90 chars or more,
@@ -67,6 +70,16 @@ func (m *Module) keysSubmit(w http.ResponseWriter, c *typedCtx, light string, tu
 	if st != "idle" || q.HasOwner(c.owner.SessionID) {
 		m.keysSeen.forget(c.id, tok) // nothing went out
 		refuse(w, http.StatusConflict, "no_owner_yet")
+		return
+	}
+	front, err := c.td.foreground(context.Background(), c.owner.PID) // last before the text; ps has its own deadline
+	if err != nil || !front {
+		m.keysSeen.forget(c.id, tok) // nothing went out
+		if err != nil {
+			fail(w, http.StatusServiceUnavailable, "owner_lookup_failed")
+			return
+		}
+		refuse(w, http.StatusConflict, "not_in_front")
 		return
 	}
 	if err := c.td.keys.SendKeysIfInstanceAndMode(c.tmuxID, c.expected, c.owner.TmuxPaneID, text); err != nil {
