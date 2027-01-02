@@ -5,7 +5,7 @@
 // connection and `text_left_in_terminal` MAY have run: the caller never resends those by itself. The mod-route kinds (dropped / busy / timeout /
 // no_mod / not_owner) are what the INTERRUPT route still answers; no submit produces them any more.
 import { pinnedHostFetch } from '../host-api'
-import { selectNamedOwnerV1, useNexHostStore } from '../../stores/useNexHostStore'
+import { useNexHostStore } from '../../stores/useNexHostStore'
 import { isDestructive } from './send-plan'
 import { refusalMessage, type Reset } from './send-refusal'
 
@@ -141,7 +141,7 @@ export type RecallOutcome =
 /**
  * POST /api/sessions/{code}/recall (K-2b): `clientMsgId` is the user action's id; a lost connection is retried ONCE with the same id (the daemon
  * records every answer after Up under it and replays it, so a retry never presses Up twice), then the take-back `may_have_popped`.
- * `sessionId` is named only when the daemon can find that conversation; the body is built once, so the retry sends the same one.
+ * `sessionId` is named unless the daemon is known not to find that conversation (`namesOwner`); the body is built once, so the retry sends the same one.
  */
 export async function recallTyped(hostId: string, target: SubmitTarget, clientMsgId: string, sessionId?: string): Promise<RecallOutcome> {
   const body = JSON.stringify({ client_msg_id: clientMsgId, expected_tmux_instance: target.instance, ...(sessionId && namesOwner(hostId) ? { expected_session_id: sessionId } : {}) })
@@ -260,8 +260,12 @@ export const unboundSendPort = (hostId: string, sessionId: string): SendPort => 
   interrupt: () => interruptSession(hostId, sessionId),
 })
 
-/** Read at the moment of the request, so a capability that arrives after a port was made counts. */
-const namesOwner = (hostId: string): boolean => selectNamedOwnerV1(hostId)(useNexHostStore.getState())
+/**
+ * Whether a submit or a take-back names the conversation, read at the moment of the request. An UNKNOWN capability (not read yet, or a failed
+ * `/api/info`) names it too: at worst an old daemon refuses a named send, while an unnamed one can go into another conversation.
+ */
+// COMPAT(named-owner) revisit:2027-04-30 所有在用的 daemon 都宣告 sessions.named_owner.v1 之後，拿掉判斷、一律指名
+const namesOwner = (hostId: string): boolean => useNexHostStore.getState().byHost[hostId]?.daemonCapabilities?.includes('sessions.named_owner.v1') !== false
 
 /**
  * The terminal's port (K-2): submit types through the daemon, `target()` is read at each call so a generation stamped later is the one sent;
