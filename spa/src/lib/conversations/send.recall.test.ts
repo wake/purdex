@@ -83,13 +83,13 @@ describe('recallTyped', () => {
 
 describe('typedRecall (the adapter side)', () => {
   it('no target = not run, no request', async () => {
-    await expect(typedRecall('h', () => null)()).resolves.toEqual({ kind: 'not_run', reason: 'no_instance', status: 0 })
+    await expect(typedRecall('h', '', () => null)()).resolves.toEqual({ kind: 'not_run', reason: 'no_instance', status: 0 })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('one NEW client_msg_id per user action', async () => {
     fetchMock.mockImplementation(() => json(409, { outcome: 'refused', reason: 'nothing_queued' }))
-    const run = typedRecall('h', () => T)
+    const run = typedRecall('h', '', () => T)
     await run(); await run()
     const ids = fetchMock.mock.calls.map((c) => JSON.parse(c[2].body).client_msg_id)
     expect(ids[0]).not.toBe(ids[1])
@@ -101,6 +101,7 @@ describe('recallMessage', () => {
     ['input_not_empty', 'deck.recall.input_not_empty'], ['recall_mismatch', 'deck.recall.recall_mismatch'], ['nothing_queued', 'deck.recall.nothing_queued'],
     ['recall_unsupported', 'deck.recall.recall_unsupported'], ['recall_too_long', 'deck.recall.recall_too_long'], ['input_not_cleared', 'deck.recall.input_not_cleared'],
     ['busy', 'deck.recall.busy'],
+    ['owner_changed', 'deck.recall.owner_changed'],
   ])('not run %s', (reason, key) => {
     expect(recallMessage({ kind: 'not_run', reason, status: 409 })).toEqual({ key, tone: reason === 'busy' ? 'warn' : 'error' })
   })
