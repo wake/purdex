@@ -44,7 +44,7 @@ codex 審過一輪（15 條，全部採納，2027-01-02）。這份寫 PR 1a、1
 **T4　快取** `internal/slashcmds/cache.go`
 - 鍵是（cwd, sources），10 分鐘，最多 64 筆，滿了丟最舊的。
 - 照 `execOwnerCache.do`：同一個鍵同時只有一次，結果（含失敗）給所有在等的人；每個人只等到自己的 ctx 結束。失敗不留給之後的人。
-- 不同的鍵共用一個容量 1 的名額。從排隊到問完共用一個 15 秒的時限。
+- 不同的鍵共用一個容量 1 的名額。從排隊到問完共用一個 15 秒的時限。查詢跟著 conversation 模組的生命週期，停止時取消。
 - 時鐘可替換；並行測試帶 `-race`：第一個人取消、共用失敗、兩個鍵排隊、等到時限。
 
 **T5　端點** `internal/module/conversation/slash_commands.go`、`internal/module/nex/slash_context.go`、`cmd/pdx/device_scope.go`

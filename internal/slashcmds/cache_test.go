@@ -44,9 +44,13 @@ type got struct {
 }
 
 func getAsync(c *Cache, ctx context.Context, cwd string) <-chan got {
+	return getUnder(c, ctx, nil, cwd)
+}
+
+func getUnder(c *Cache, ctx, life context.Context, cwd string) <-chan got {
 	ch := make(chan got, 1)
 	go func() {
-		a, err := c.Get(ctx, Options{Cwd: cwd})
+		a, err := c.Get(ctx, life, Options{Cwd: cwd})
 		ch <- got{a, err}
 	}()
 	return ch
@@ -162,6 +166,37 @@ func TestCacheTimeLimitCoversQueueing(t *testing.T) {
 	}
 }
 
+// The owner's end ends the running query and keeps the queued one from starting.
+func TestCacheEndsWithItsLife(t *testing.T) {
+	life, stop := context.WithCancel(context.Background())
+	started := make(chan string, 2)
+	c := &Cache{Query: func(ctx context.Context, o Options) (Answer, error) {
+		started <- o.Cwd
+		<-ctx.Done()
+		return Answer{}, ctx.Err()
+	}}
+	a := getUnder(c, context.Background(), life, "/a")
+	await(t, started)
+	second := newJoinCtx(context.Background())
+	b := getUnder(c, second, life, "/b")
+	await(t, second.joined)
+	stop()
+	for _, ch := range []<-chan got{a, b} {
+		if r := await(t, ch); !errors.Is(r.err, context.Canceled) {
+			t.Errorf("err = %v", r.err)
+		}
+	}
+	// a free slot and an ended life are ready together: the query must still not start
+	for range 50 {
+		if _, err := c.Get(context.Background(), life, Options{Cwd: "/c"}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("after the end = %v", err)
+		}
+	}
+	if n := len(started); n != 0 {
+		t.Errorf("%d queries started after the end", n)
+	}
+}
+
 func TestCacheQueryGetsTheDefaultLimit(t *testing.T) {
 	var left time.Duration
 	c := &Cache{Query: func(ctx context.Context, _ Options) (Answer, error) {
@@ -169,7 +204,7 @@ func TestCacheQueryGetsTheDefaultLimit(t *testing.T) {
 		left = time.Until(d)
 		return Answer{}, nil
 	}}
-	if _, err := c.Get(context.Background(), Options{}); err != nil {
+	if _, err := c.Get(context.Background(), nil, Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if left <= 14*time.Second || left > 15*time.Second {
@@ -190,7 +225,7 @@ func counting() (*Cache, map[string]int, *time.Time) {
 
 func get(t *testing.T, c *Cache, cwd, sources string) Answer {
 	t.Helper()
-	a, err := c.Get(context.Background(), Options{Cwd: cwd, Sources: sources})
+	a, err := c.Get(context.Background(), nil, Options{Cwd: cwd, Sources: sources})
 	if err != nil {
 		t.Fatal(err)
 	}

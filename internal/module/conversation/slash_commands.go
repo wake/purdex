@@ -96,7 +96,7 @@ func (m *Module) handleSlashCommands(w http.ResponseWriter, r *http.Request) {
 		unavailable()
 		return
 	}
-	answer, err := m.slash.Get(r.Context(), opts)
+	answer, err := m.slash.Get(r.Context(), m.lifetime(), opts)
 	if err != nil {
 		log.Printf("[conversation] %v", err) // carries nothing the CLI printed
 		unavailable()

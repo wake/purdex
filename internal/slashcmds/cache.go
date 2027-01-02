@@ -46,10 +46,10 @@ func (c *Cache) now() time.Time {
 	return time.Now()
 }
 
-// Get answers from the cache, or joins the one query of this key. The query runs on its own context, so a caller that
-// leaves does not fail the others; each waits only as long as its ctx allows. A failure reaches those waiting and is
-// not kept.
-func (c *Cache) Get(ctx context.Context, o Options) (Answer, error) {
+// Get answers from the cache, or joins the one query of this key. The query runs under life (the owner's lifetime, nil:
+// none), not ctx, so a caller that leaves does not fail the others; each waits only as long as its ctx allows. A failure
+// reaches those waiting and is not kept.
+func (c *Cache) Get(ctx, life context.Context, o Options) (Answer, error) {
 	key := cacheKey{o.Cwd, o.Sources}
 	c.mu.Lock()
 	if e, ok := c.entries[key]; ok && c.now().Sub(e.at) < cacheTTL {
@@ -64,7 +64,7 @@ func (c *Cache) Get(ctx context.Context, o Options) (Answer, error) {
 		}
 		f = &flight{done: make(chan struct{})}
 		c.flights[key] = f
-		go c.fetch(key, o, f)
+		go c.fetch(life, key, o, f)
 	}
 	c.mu.Unlock()
 	select {
@@ -75,7 +75,7 @@ func (c *Cache) Get(ctx context.Context, o Options) (Answer, error) {
 	}
 }
 
-func (c *Cache) fetch(key cacheKey, o Options, f *flight) {
+func (c *Cache) fetch(life context.Context, key cacheKey, o Options, f *flight) {
 	limit, query := c.Limit, c.Query
 	if limit == 0 {
 		limit = cacheWait
@@ -83,11 +83,16 @@ func (c *Cache) fetch(key cacheKey, o Options, f *flight) {
 	if query == nil {
 		query = Query
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	if life == nil {
+		life = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(life, limit)
 	defer cancel()
 	select {
 	case c.slot <- struct{}{}:
-		f.answer, f.err = query(ctx, o)
+		if f.err = ctx.Err(); f.err == nil { // the slot and the end can be ready together
+			f.answer, f.err = query(ctx, o)
+		}
 		<-c.slot
 	case <-ctx.Done():
 		f.err = fmt.Errorf("slash command query: queued: %w", ctx.Err())

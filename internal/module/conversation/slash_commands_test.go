@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wake/purdex/internal/convfeed"
 	"github.com/wake/purdex/internal/module/agent"
@@ -177,5 +178,33 @@ func TestSlashCommandsRefusals(t *testing.T) {
 				t.Errorf("= %d %s, want %d %s", w.Code, w.Body, c.status, c.code)
 			}
 		})
+	}
+}
+
+// A stop ends the query, so a request waiting on it does not use up the shutdown's time.
+func TestSlashCommandsEndWithTheModule(t *testing.T) {
+	e, _ := newSlashEnv(t)
+	started := make(chan struct{})
+	e.mod.slash.Query = func(ctx context.Context, _ slashcmds.Options) (slashcmds.Answer, error) {
+		close(started)
+		<-ctx.Done()
+		return slashcmds.Answer{}, ctx.Err()
+	}
+	if err := e.mod.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	code := make(chan int, 1)
+	go func() { code <- e.get("/api/slash-commands?execution=E1").Code }()
+	<-started
+	if err := e.mod.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case c := <-code:
+		if c != http.StatusServiceUnavailable {
+			t.Errorf("= %d", c)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request outlived the module")
 	}
 }
