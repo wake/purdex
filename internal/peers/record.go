@@ -225,6 +225,7 @@ func Build(in BuildInput) []PeerRecord {
 	entryRecords := buildEntryRecords(in, consumed)
 	records = append(records, entryRecords...)
 	records = foldExecutions(in, records)
+	withholdPossibleWorkers(in, records)
 
 	// Context usage is keyed by CC session id, which every cc Agent carries
 	// (full entry info and the owner-only fallback alike), so the lookup is
@@ -246,6 +247,25 @@ func Build(in BuildInput) []PeerRecord {
 	}
 
 	return records
+}
+
+// withholdPossibleWorkers makes the row of every process that may be a worker
+// undeliverable while the executions could not be read. A tmux session's row
+// is no exception: it is matched to a process by session id alone, which a
+// worker of the same conversation shares.
+func withholdPossibleWorkers(in BuildInput, records []PeerRecord) {
+	if !in.ExecutionsUnavailable {
+		return
+	}
+	maybe := map[int]bool{}
+	for _, e := range in.Entries {
+		maybe[e.PID] = e.maybeWorker()
+	}
+	for i := range records {
+		if r := &records[i]; r.Deliverable && r.Agent != nil && maybe[r.Agent.PID] {
+			r.Deliverable, r.Reason = false, ReasonExecutionsUnavailable
+		}
+	}
 }
 
 // foldExecutions adds one row per execution and keeps one row per session id
@@ -590,9 +610,6 @@ func buildEntryRecords(in BuildInput, consumed map[Entry]bool) []PeerRecord {
 			continue
 		}
 		rec := EntryRecord(in.Alias, in.HostID, e, e.IsProxy || in.ProxyPIDs[e.PID], in.Titles[e.SessionID], in.VirtualNames[e.SessionID])
-		if in.ExecutionsUnavailable && rec.Deliverable && e.maybeWorker() {
-			rec.Deliverable, rec.Reason = false, ReasonExecutionsUnavailable
-		}
 		candidates = append(candidates, entryCandidate{rec: rec, peerName: e.Name, pid: e.PID})
 	}
 

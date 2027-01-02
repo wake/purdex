@@ -10,6 +10,7 @@ import (
 
 	"github.com/wake/purdex/internal/middleware"
 	ipeers "github.com/wake/purdex/internal/peers"
+	"github.com/wake/purdex/internal/peers/execpeers"
 )
 
 // While the executions cannot be listed (#4738), a running worker looks like
@@ -75,10 +76,27 @@ func TestDeliver_PossibleWorkerIsNotReadyWhileUnlisted(t *testing.T) {
 }
 
 func TestReply_PossibleWorkerIsNotReadyWhileUnlisted(t *testing.T) {
-	s, _, _, _ := unlistedEnv(t, "cli")
-	env := s.local()
-	replier, detail := findReplier(env.Peers, s.targetSock)
-	if code, _ := classifyReplyDrop(env, replier, detail); code != ipeers.ErrNotReady {
-		t.Errorf("code = %q (%q), want not_ready", code, detail)
+	r := newReplyEnv(t, envOpts{})
+	r.m.core.Registry.Register(execpeers.RegistryKey, &fakeExecPeers{err: errors.New("the list timed out")})
+	r.reply(r.wrapped(ipeers.ModePrompting, "", "PONG"))
+	r.assertDropped(ipeers.ErrNotReady, "")
+	if r.helperMapLen() == 0 {
+		t.Error("the helper was reaped")
+	}
+}
+
+// Another process of the same conversation does not turn "retry" into a
+// verdict, whichever row comes first.
+func TestFindTarget_TheNamedProcessDecides(t *testing.T) {
+	row := func(pid int, reason string) ipeers.PeerRecord {
+		return ipeers.PeerRecord{RowKind: "entry", Deliverable: reason == "", Reason: reason,
+			Agent: &ipeers.AgentInfo{Type: "cc", SessionID: execSessionID, PID: pid, ProcStart: "s", Inbox: "/x.sock"}}
+	}
+	worker, other := row(7, ipeers.ReasonExecutionsUnavailable), row(8, "")
+	for _, rows := range [][]ipeers.PeerRecord{{worker, other}, {other, worker}} {
+		rec, detail := findTarget(rows, ipeers.WireTo{AgentSessionID: execSessionID, PID: 7, ProcStart: "s"})
+		if rec.Reason != ipeers.ReasonExecutionsUnavailable || detail == "" {
+			t.Errorf("findTarget = %+v, %q, want the named process's own refusal", rec, detail)
+		}
 	}
 }

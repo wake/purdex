@@ -42,7 +42,8 @@ func clampMode(declared string, allowBypass bool) string {
 
 // findTarget picks the inventory row the sender named: a cc agent whose
 // (session id, pid, proc_start) tuple matches to exactly, and that is
-// deliverable. detail (when no row matches) names the field that failed
+// deliverable. A row it matches that is not comes back with a detail; detail
+// (when no row matches) names the field that failed
 // on the closest candidate — never another row's data. Since every live,
 // non-proxy registry entry has its own entry row (spec §3.4), a target
 // that findTarget cannot fully match is a real verdict on its own — the
@@ -68,10 +69,12 @@ func findTarget(records []ipeers.PeerRecord, to ipeers.WireTo) (rec ipeers.PeerR
 		case a.ProcStart != to.ProcStart:
 			detail = "proc_start does not match the live session"
 		case !rec.Deliverable || a.Inbox == "":
+			// The very process named: no other row of its session says more.
 			detail = "session is not deliverable"
 			if rec.Reason != "" {
 				detail += ": " + rec.Reason
 			}
+			return rec, detail
 		default:
 			return rec, ""
 		}
