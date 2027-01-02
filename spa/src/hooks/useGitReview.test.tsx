@@ -307,6 +307,25 @@ describe('a Gitea host', () => {
     expect(calls()).toBe(3)
   })
 
+  it('is asked once more when a newer status was already in as the answer for another branch came', async () => {
+    serves(() => gitea())
+    const { result, rerender } = mount()
+    await settle()
+    let answer!: (r: GitReview) => void
+    guarded(() => new Promise((ok) => { answer = ok }))
+    result.current()
+    rerender({ visible: true, status: status('2') })
+    await settle()
+    rerender({ visible: true, status: status('3') }) // the same place: waits for the answer
+    await settle()
+    expect(calls()).toBe(2)
+    serves(() => ({ ...gitea(), branch: 'c' }))
+    answer({ ...gitea(), branch: 'c' })
+    await settle()
+    expect(calls()).toBe(3) // and not again for the same status, though that answer was for another branch too
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('says nothing about another repository', async () => {
     serves(() => gitea())
     const { rerender } = mount()

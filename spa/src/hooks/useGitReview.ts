@@ -27,6 +27,7 @@ export function useGitReview({ key, hostId, sessionId, visible, status }: Args):
   const prev = useRef<{ key: string; supported: boolean; visible: boolean; status: GitStatus | undefined; place?: string } | null>(null)
   // a ref, not state: a press on its own must not run the effect (it would restart the timer)
   const pressed = useRef(false)
+  const asked = useRef<GitStatus | undefined>(undefined)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const clear = () => { if (timer.current) { clearTimeout(timer.current); timer.current = null } }
 
@@ -39,12 +40,14 @@ export function useGitReview({ key, hostId, sessionId, visible, status }: Args):
     clear()
     if (!supported || !visible) { cancelReview(key); return }
     if (!status) return
-    const ask = () => refreshReview(key, hostId, sessionId, reviewPlace(status))
+    const ask = () => { asked.current = status; refreshReview(key, hostId, sessionId, reviewPlace(status)) }
     const gitea = knownProvider(hostId, status.root) === 'gitea'
     const fresh = p?.status !== status
-    const wanted = !gitea || pressed.current || p?.place !== place || state?.again
+    const wanted = !gitea || pressed.current || p?.place !== place
     if (fresh || front) pressed.current = false
-    if (front || (fresh && wanted)) { ask(); return }
+    // an answer for another branch is asked about again once per status, also for one that came in before that answer did
+    const again = state?.again && !state.loading && asked.current !== status
+    if (front || (fresh && wanted) || again) { ask(); return }
     // `state` is a dependency: every answer and every failure re-arms the timer (a failed poll keeps the old answer, so it is tried
     // again a minute later); none is armed while a request is on its way
     if (!gitea && pending && !state?.loading) timer.current = setTimeout(ask, REVIEW_POLL_MS)
