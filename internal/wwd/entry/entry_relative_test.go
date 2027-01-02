@@ -75,6 +75,9 @@ args = "packages"
 [tasks.overlay]
 run  = "go test -overlay=ci/overlay.json {packages}"
 args = "packages"
+[tasks.overlaybuild]
+run  = "go build --overlay=ci/overlay.json example.com/m/x"
+args = "none"
 [tasks.modfile]
 run  = "go test -modfile ci/go.mod {packages}"
 args = "packages"
@@ -103,6 +106,7 @@ args = "none"
 		"a file of go":               {root, filepath.Join(root, "internal"), []string{"go", "vet", "cases/smoke.go"}, ActionDeny},
 		"a path in a list":           {root, filepath.Join(root, "internal"), []string{"go", "test", "-coverpkg=fmt,./lib", "./foo"}, ActionDeny},
 		"an overlay":                 {root, filepath.Join(root, "internal"), []string{"go", "test", "-overlay=ci/overlay.json", "fmt"}, ActionDeny},
+		"an overlay, two dashes":     {root, filepath.Join(root, "internal"), []string{"go", "build", "--overlay=ci/overlay.json", "example.com/m/x"}, ActionDeny},
 		"another go.mod":             {root, filepath.Join(root, "internal"), []string{"go", "test", "-modfile", "ci/go.mod", "fmt"}, ActionDeny},
 		"a profile":                  {root, filepath.Join(root, "internal"), []string{"go", "test", "-pgo", "ci/cpu.pprof", "fmt"}, ActionDeny},
 		"the directory itself":       {root, filepath.Join(root, "internal"), []string{"go", "vet", "."}, ActionDeny},

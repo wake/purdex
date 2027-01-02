@@ -259,7 +259,7 @@ var goPathFlags = map[string]bool{"-C": true, "-modfile": true, "-overlay": true
 // regexp): a source file, and the value of a flag that names a file or directory to read. For another tool a slash is enough, and a word that is
 // no path after all costs the match, never a wrong one. A bare name (`-p tsconfig.json`) cannot be told from a word.
 func relativePath(tool, w string) bool {
-	if tool == "go" && (goPathFlags[flagName(w)] || strings.HasSuffix(w, ".go")) {
+	if tool == "go" && (goPathFlags[strings.Replace(flagName(w), "--", "-", 1)] || strings.HasSuffix(w, ".go")) {
 		return true
 	}
 	if strings.HasPrefix(w, "-") {
