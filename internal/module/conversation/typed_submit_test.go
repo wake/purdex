@@ -371,7 +371,7 @@ func TestTypedSubmit_FillThenEnterIsHandedAndMarkedBeforeTheKeys(t *testing.T) {
 
 func TestTypedSubmit_ValidationAndSanitiser(t *testing.T) {
 	te := newTEnv(t)
-	for _, c := range []struct{ text, code string }{{"/compact", "needs_terminal"}, {"!ls", "needs_terminal"}, {"  \n ", "empty_text"}, {strings.Repeat("a", 4001), "too_long"}} {
+	for _, c := range []struct{ text, code string }{{"/nope", "needs_terminal"}, {"!ls", "needs_terminal"}, {"  \n ", "empty_text"}, {strings.Repeat("a", 4001), "too_long"}} {
 		errOf(t, te.submit("v1", c.text), 400, c.code)
 	}
 	errOf(t, te.post("/api/sessions/"+tCode+"/submit", body("bad id!", "x", tInst)), 400, "bad_client_msg_id")
