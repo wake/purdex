@@ -129,11 +129,11 @@ func TestQueue_ContentlessPopAllTakesOnlyThePlaceholder(t *testing.T) {
 	wantQueue(t, n, 1, 0, "user:mine")
 }
 
-func TestQueue_PopAllLiftsTheCut(t *testing.T) {
+func TestQueue_PopAllKeepsTheCut(t *testing.T) {
 	n := enqueued(t, maxQueueEntries+1)
 	feed(t, n, qop(60, "dequeue"), bare(61), qin(62, "popAll", "no such text"))
 	wantQueue(t, n, 1, 0)
-	wantCut(t, n, false, "popAll")
+	wantCut(t, n, true, "popAll")
 }
 
 func TestQueueBare_ClearedByAnIdlePromptNotByTheTurnEnd(t *testing.T) {
@@ -142,4 +142,29 @@ func TestQueueBare_ClearedByAnIdlePromptNotByTheTurnEnd(t *testing.T) {
 	wantQueue(t, n, 1, 0)
 	feed(t, n, userRow("u1", 3, "typed now"))
 	wantQueue(t, n, 0, 0)
+}
+
+// An unmatched notice remove always had a notice still queued (33 of 33); peer and user ones never had their own kind
+// (5037 of 5037).
+func TestQueueBare_AnUnmatchedNoticeRemoveTakesANoticeFirst(t *testing.T) {
+	const other = "<task-notification><task-id>other</task-id></task-notification>"
+	n := norm(t, qin(1, "enqueue", notice1), bare(2), qin(3, "enqueue", "mine"), qin(4, "remove", other))
+	wantQueue(t, n, 2, 0, "user:mine")
+	if got := n.Stats().Skipped["queue:remove-fifo"]; got != 1 {
+		t.Fatalf("queue:remove-fifo = %d", got)
+	}
+	feed(t, n, qop(5, "dequeue")) // the placeholder
+	wantQueue(t, n, 1, 0, "user:mine")
+	feed(t, n, qop(6, "dequeue"))
+	wantQueue(t, n, 0, 0)
+	// only the oldest notice leaves: not another harness entry, not the placeholder
+	n = norm(t, qin(1, "enqueue", "<system-reminder>x</system-reminder>"), bare(2), qin(3, "enqueue", notice1),
+		qin(4, "enqueue", notice2), qin(5, "remove", other))
+	wantQueue(t, n, 3, 2)
+	if n.queue[2].Text != notice2 {
+		t.Fatalf("kept %q, want the newer notice", n.queue[2].Text)
+	}
+	// no notice queued: the placeholder goes
+	n = norm(t, qin(1, "enqueue", "<system-reminder>x</system-reminder>"), bare(2), qin(3, "remove", other))
+	wantQueue(t, n, 1, 1)
 }
