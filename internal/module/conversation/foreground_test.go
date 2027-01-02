@@ -272,14 +272,27 @@ func TestInForeground_RealPsInAPrivateTmux(t *testing.T) {
 	})
 	run := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command(tmuxBin, append([]string{"-L", label, "-f", "/dev/null"}, args...)...)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute) // its own: a wedged server must not hang the run
+		defer cancel()
+		cmd := exec.CommandContext(ctx, tmuxBin, append([]string{"-L", label, "-f", "/dev/null"}, args...)...)
 		cmd.Env = env
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("tmux %v: %v %s", args, err, out)
 		}
 	}
 	run("new-session", "-d", "-s", "fg", bash, "--noprofile", "--norc", "-i")
-	t.Cleanup(func() { run("kill-server") })
+	t.Cleanup(func() {
+		run("kill-server")
+		// tmux leaves the socket file behind; this is the one of this test's own -L name, where tmux puts it.
+		base := os.Getenv("TMUX_TMPDIR")
+		if base == "" {
+			base = "/tmp"
+		}
+		sock := filepath.Join(base, fmt.Sprintf("tmux-%d", os.Getuid()), label)
+		if err := os.Remove(sock); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("remove %s: %v", sock, err)
+		}
+	})
 	dir := t.TempDir()
 	start := func(name string) (pid int) {
 		t.Helper()
