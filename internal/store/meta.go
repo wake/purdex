@@ -156,7 +156,10 @@ func migrateMetaDB(db *sql.DB) error {
 	if err := migrateConversationIndex(db); err != nil {
 		return err
 	}
-	return migrateConversationNames(db)
+	if err := migrateConversationNames(db); err != nil {
+		return err
+	}
+	return migrateConversationLoads(db)
 }
 
 // dropPeerLabelsLabelUnique removes the UNIQUE on peer_labels.label from a
