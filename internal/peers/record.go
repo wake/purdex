@@ -10,12 +10,9 @@ import (
 // one per live Nexen execution, addressable even while it sleeps.
 const RowKindExecution = "execution"
 
-// The reasons an execution row is not deliverable. ReasonMailboxNotWired is
-// temporary: it stands until the mailbox last hop lands (plan P4b), which
-// changes executionDeliverable alone.
+// The reasons an execution row is not deliverable.
 const (
 	ReasonMailboxDisabled = "mailbox_disabled"
-	ReasonMailboxNotWired = "mailbox_not_wired"
 	// ReasonMailboxLocalOnly: an execution takes peer messages from its own
 	// host only, whatever the row says to that host.
 	ReasonMailboxLocalOnly = "mailbox_local_only"
@@ -117,7 +114,7 @@ type PeerRecord struct {
 	Cwd         string     `json:"cwd,omitempty"`
 	Agent       *AgentInfo `json:"agent"` // always present, null when none
 	Deliverable bool       `json:"deliverable"`
-	Reason      string     `json:"reason"` // always present: "" | no_agent | not_cc | inbox_dead | proxy | ambiguous | mailbox_disabled | mailbox_not_wired | mailbox_local_only
+	Reason      string     `json:"reason"` // always present: "" | no_agent | not_cc | inbox_dead | proxy | ambiguous | mailbox_disabled | mailbox_local_only
 }
 
 // WireAddress renders r's from.address: the bare Ref, or "" when the row has
@@ -314,14 +311,12 @@ func executionRecord(in BuildInput, x execpeers.Row) PeerRecord {
 }
 
 // executionDeliverable is the one place an execution row's deliverability is
-// decided. Spec §4.1: deliverable exactly when the engine's mailbox is on. The
-// mailbox last hop is not wired yet (plan P4b), so for now no execution row is
-// deliverable: P4b turns the second return into (true, "").
+// decided. Spec §4.1: deliverable exactly when the engine's mailbox is on.
 func executionDeliverable(mailboxEnabled bool) (bool, string) {
 	if !mailboxEnabled {
 		return false, ReasonMailboxDisabled
 	}
-	return false, ReasonMailboxNotWired
+	return true, ""
 }
 
 // preferCwd sets rec.Cwd to the first non-empty candidate: the CC session's

@@ -72,6 +72,7 @@ const (
 	//	receiver /deliver   InventoryBudget + HelperReadyTimeout + SocketWriteTimeout          = ReceiverWorstCase
 	//	sender daemon       InventoryBudget + RemoteFetchTimeout + InterDaemonTimeout           = SenderWorstCase
 	//	  (InterDaemonTimeout = ReceiverWorstCase + TimeoutMargin, the sender's call to /deliver)
+	//	  (or, to a worker    InventoryBudget + MailboxWait, the same sum)
 	//	pdx msg send        SenderWorstCase + TimeoutMargin                                     = SendRequestTimeout
 
 	// InventoryBudget is the one budget of a local inventory build (peers Module.budget).
@@ -86,6 +87,9 @@ const (
 	ReceiverWorstCase = InventoryBudget + HelperReadyTimeout + SocketWriteTimeout
 	// SenderWorstCase is the longest the sender daemon's /send handler can take before it answers its caller.
 	SenderWorstCase = InventoryBudget + RemoteFetchTimeout + InterDaemonTimeout
+	// MailboxWait is how long /send waits for a worker's mailbox before it answers delivery_uncertain: a mailbox send has no peer to
+	// fetch from or call, so it may use all that SenderWorstCase leaves after the inventory.
+	MailboxWait = SenderWorstCase - InventoryBudget
 	// SendRequestTimeout is the client timeout of `pdx msg send` (and the spawn brief): longer than the sender daemon's worst case.
 	SendRequestTimeout = SenderWorstCase + TimeoutMargin
 )
@@ -212,6 +216,8 @@ const (
 	ErrReplierUnknown    = "replier_unknown"
 	ErrProxyToProxy      = "proxy_to_proxy"
 	ErrNoReturnRoute     = "no_return_route"
+	ErrQueueFull         = "queue_full"    // the worker's mailbox holds as many messages as it will take
+	ErrMailboxError      = "mailbox_error" // the mailbox did not hand the message to the worker; the detail says whether to send again
 
 	// ErrCodeRemoteTooOld is /send's answer when Resolve came back with
 	// ErrRemoteTooOld: the target host still runs a daemon from before
@@ -266,6 +272,7 @@ const (
 const (
 	ResultDelivered         = "delivered"
 	ResultDeliveryUncertain = "delivery_uncertain"
+	ResultQueued            = "queued" // a worker's mailbox holds it until the running turn ends
 )
 
 // WireFrom identifies the sending side of a delivery: which host, which

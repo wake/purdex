@@ -522,6 +522,13 @@ func (m *Module) handleSend(w http.ResponseWriter, r *http.Request) {
 		refuseUnaudited(http.StatusConflict, ipeers.ErrNotDeliverable, reason)
 		return
 	}
+	// A worker on this host is reached through its mailbox (send_execution.go). Waking one costs a turn, which a notice of the daemon's
+	// own is not worth, and a worker could not act on it.
+	toExecution := isLocal && target.RowKind == ipeers.RowKindExecution
+	if toExecution && isInProcess(r.Context()) {
+		refuseUnaudited(http.StatusConflict, ipeers.ErrNotDeliverable, "a notice from the daemon does not wake a worker")
+		return
+	}
 	// Sending to yourself (spec §4.5). Refused rather than delivered because
 	// the frame would arrive labelled as being from its own receiver, with
 	// that receiver's own socket as the reply address, and a native reply
@@ -547,10 +554,13 @@ func (m *Module) handleSend(w http.ResponseWriter, r *http.Request) {
 	// line earlier turns a not_deliverable refusal into a nil dereference.
 	// origin.Agent needs no such guard — findOrigin only ever returns a row
 	// whose Agent is non-nil and of type "cc" (send.go, findOrigin).
+	//
+	// An execution is one conversation whatever process runs its turn, so
+	// there the session id decides alone.
 	if isLocal && !isSelfNotice(r.Context()) &&
 		origin.Agent.SessionID == target.Agent.SessionID &&
-		origin.Agent.PID == target.Agent.PID &&
-		origin.Agent.ProcStart == target.Agent.ProcStart {
+		(toExecution || origin.Agent.PID == target.Agent.PID &&
+			origin.Agent.ProcStart == target.Agent.ProcStart) {
 		refuseUnaudited(http.StatusBadRequest, ipeers.ErrSelfTarget,
 			"the address resolves to this session; a message to yourself has nowhere to go")
 		return
@@ -570,7 +580,9 @@ func (m *Module) handleSend(w http.ResponseWriter, r *http.Request) {
 	// attempt (a reused id would be refused as a duplicate by the
 	// receiver), recorded before anything leaves this host.
 	dreq := ipeers.DeliverRequest{MsgID: m.newMsgID(), From: from, To: to, Text: req.Text}
-	if err := dreq.Validate(); err != nil {
+	// The mailbox has its own field rules, and an idle execution has no
+	// process for To to name.
+	if err := dreq.Validate(); err != nil && !toExecution {
 		refuseUnaudited(http.StatusBadRequest, ipeers.ValidationCode(err), "outbound request invalid: "+boundRemote(err.Error(), entry.Token))
 		return
 	}
@@ -597,6 +609,13 @@ func (m *Module) handleSend(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		m.logf("peers: send %s to %q: audit insert: %v", msgID, targetAlias, err)
 		writeWireError(w, http.StatusServiceUnavailable, ipeers.APIError{Error: ipeers.ErrAuditUnavailable, Detail: "audit insert failed"})
+		return
+	}
+
+	if toExecution {
+		m.sendExecution(w, r, id, dreq, target.ExecutionID, origin.Address, ipeers.SendResponse{
+			MsgID: msgID, ToHostID: targetHostID, ToAddress: toAddress, To: to, EffectiveMode: mode,
+		})
 		return
 	}
 

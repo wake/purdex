@@ -75,6 +75,13 @@ func (s *PeerMessageStore) SetResult(id int64, effectiveMode, result, errText st
 	return err
 }
 
+// SetNativeMsgID records the receiver's own id for the message, learned after
+// the row was inserted.
+func (s *PeerMessageStore) SetNativeMsgID(id int64, nativeMsgID string) error {
+	_, err := s.db.Exec(`UPDATE peer_messages SET native_msg_id = ? WHERE id = ?`, nativeMsgID, id)
+	return err
+}
+
 // Tail returns the newest n rows, oldest first.
 func (s *PeerMessageStore) Tail(n int) ([]PeerMessage, error) {
 	out := make([]PeerMessage, 0)

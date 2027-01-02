@@ -43,7 +43,8 @@ func postPeerMessage(ctx context.Context, client *daemonclient.Client, req ipeer
 	return readPeerSendAnswer(raw), nil
 }
 
-// noteUncertainSend writes the stderr note when sr is delivery_uncertain: who (the command's name), that the message may not have
+// noteUncertainSend writes the stderr note when sr is queued (a worker reads it later) or delivery_uncertain.
+// The latter's says: who (the command's name), that the message may not have
 // arrived, not to send it again, and how to look. zh picks the language of the command (the team commands speak Chinese, `pdx msg`
 // English).
 func noteUncertainSend(stderr io.Writer, who string, sr ipeers.SendResponse, zh bool) {
@@ -57,10 +58,18 @@ func noteUncertainSend(stderr io.Writer, who string, sr ipeers.SendResponse, zh 
 		}
 		return
 	}
+	id := sanitizeCell(sr.MsgID)
+	if sr.Result == ipeers.ResultQueued {
+		if zh {
+			fmt.Fprintf(stderr, "%s: 訊息 %s 已排隊（queued），對方跑完目前這一輪就會讀到；不要重送（會重複）。\n", who, id)
+		} else {
+			fmt.Fprintf(stderr, "%s: message %s is queued; the worker reads it when its running turn ends. Do not send it again (it would arrive twice).\n", who, id)
+		}
+		return
+	}
 	if sr.Result != ipeers.ResultDeliveryUncertain {
 		return
 	}
-	id := sanitizeCell(sr.MsgID)
 	if zh {
 		fmt.Fprintf(stderr, "%s: 訊息 %s 送出後沒有收到對方的確認（delivery_uncertain），可能已送達、也可能沒有；不要重送（會重複）。"+
 			"用 pdx msg log --tail 10 查它的審計結果，或請對方確認。\n", who, id)
