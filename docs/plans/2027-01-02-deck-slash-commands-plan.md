@@ -48,8 +48,8 @@ codex 審過一輪（15 條，全部採納，2027-01-02）。這份寫 PR 1a、1
 - 時鐘可替換；並行測試帶 `-race`：第一個人取消、共用失敗、兩個鍵排隊、等到時限。
 
 **T5　端點** `internal/module/conversation/slash_commands.go`、`internal/module/nex/slash_context.go`、`cmd/pdx/device_scope.go`
-- nex 在 `ExecOwnerKey` 服務上多一個方法：`SlashContext(ctx, execID) (convfeed.SlashContext{Cwd, InheritsSettings, Confined}, bool, error)`，用 `getExecution` 讀資料列，由 nex 從資料列上生效的 profile 算出後兩項，provider 不是 claude 就回沒有。
-- `GET /api/slash-commands`：`session` 與 `execution` 恰好給一個，否則 400。session 走 `resolveClaudeOwner`。`confined` 直接回兩個空陣列。問不到 503 `commands_unavailable`。
+- nex 在 `ExecOwnerKey` 服務上多一個方法：`SlashContext(ctx, execID) (convfeed.SlashContext{Cwd, InheritsSettings, Confined}, bool, error)`，用 `getExecution` 讀資料列，由 nex 從資料列上生效的 profile 算出後兩項，provider 不是 claude、執行體被拒絕（它的工作目錄沒通過檢查）、或 profile 不認得，都回沒有。
+- `GET /api/slash-commands`：`session` 與 `execution` 恰好給一個，否則 400。session 走 `resolveClaudeOwner`。`confined` 直接回兩個空陣列。問不到 503 `commands_unavailable`；session 裡沒有 Claude 時沿用 `resolveClaudeOwner` 的 409 `not_claude`，App 對任何失敗都當成沒有清單。
 - 陣列一律不是 null。`models` 去掉 `overflow` 與 `default`。
 - `claude` 執行檔用 `nex.claude_bin` 設定，沒設就用 PATH。
 - 路由加進 `deviceAllowed`。測試：真模組註冊後打得通；配對裝置打得到；沒有權杖的打不到。
