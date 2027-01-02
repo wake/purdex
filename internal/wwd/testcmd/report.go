@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/wake/purdex/internal/wwd/manifest"
 	"github.com/wake/purdex/internal/wwd/wire"
 )
 
@@ -38,8 +40,29 @@ func ReportOfJob(j wire.Job) Report {
 		if res.StartedAt != nil && res.FinishedAt != nil {
 			r.Duration = res.FinishedAt.Sub(*res.StartedAt).Seconds()
 		}
+		if note := oldWWDNote(res); note != "" {
+			r.Notes = append(r.Notes, note)
+		}
 	}
 	return r
+}
+
+// oldWWDNote says that the host's wwd may be older than this pdx: it sent the job back for a package pattern that is one here. "" otherwise.
+// COMPAT(wwd-whole-tree) revisit:2027-04-02 when the wwd of every host of the pool takes ./... (mserv and air19 are the last)
+func oldWWDNote(res *wire.Result) string {
+	if res.Exit != nil || res.StartedAt != nil || res.Summary == nil || len(res.Summary.Tail) == 0 {
+		return ""
+	}
+	quoted, ok := strings.CutPrefix(res.Summary.Tail[0], "args_invalid: package ")
+	if !ok {
+		return ""
+	}
+	quoted, ok = strings.CutSuffix(quoted, " is not a package pattern")
+	p, err := strconv.Unquote(quoted)
+	if !ok || err != nil || manifest.CheckPackage(p) != nil {
+		return ""
+	}
+	return fmt.Sprintf("the wwd on %s may be older than this pdx: it does not know the package pattern %s, which is one here; nothing ran", res.Host, p)
 }
 
 // ExitCode is the process exit code for a finished job (spec §8.1): the command's own exit code when there is one, 124 for a
