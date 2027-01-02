@@ -8,6 +8,7 @@
 import { holdsPeerWrapper } from './peer-wrapper'
 import type { SendNowOutcome } from './send'
 import type { HeaderRow, QueueEntry } from './send-queue'
+import { ruledOut } from './send-queue-rows'
 
 // A message that went out but is not on the queue this long after its hand-out is not waited for: one that claimed a row has no `seenDeadline`.
 const WAY_MS = 60_000
@@ -47,7 +48,7 @@ const stillListed = <T extends HeaderRow>(marks: readonly T[], rows: readonly He
   const gone = without([...marks].reverse(), rows)
   return marks.filter((m) => !gone.includes(m))
 }
-const claimsOf = (list: readonly QueueEntry[]): HeaderRow[] => list.filter((e) => e.matched && e.claimAt !== undefined).map((e) => ({ text: e.claimText!, at: e.claimAt! }))
+const claimsOf = (list: readonly QueueEntry[]): HeaderRow[] => list.filter((e) => e.matched && e.claimAt !== undefined && !ruledOut(e, e.claimAt)).map((e) => ({ text: e.claimText!, at: e.claimAt! }))
 
 /** What the intent reads of its queue and asks of it. */
 export interface IntentHost {
@@ -69,6 +70,8 @@ export class SendNowIntent {
   /** The queue line's `user` rows, as last reported (trimmed as the claims are). */
   private rows: HeaderRow[] = []
   private marks: Array<HeaderRow & { rush: Rush }> = []
+  /** The rows that stood for a message when it was marked: on the queue already, so the press is theirs should the message turn out not to be (#4701). */
+  private guesses: Array<HeaderRow & { of: QueueEntry }> = []
   private run: (() => Promise<SendNowOutcome>) | null = null
   /** The request outside, a busy retry's wait included. `members`: something was marked for it (else it only asked the daemon). `cut`: the queue line was when it went. */
   private asking: { members: boolean; cut: boolean } | null = null
@@ -116,8 +119,10 @@ export class SendNowIntent {
       this.send() // nothing known here: the daemon may still see a queue
       return
     }
+    this.guesses.push(...fresh.flatMap((of) => claimsOf([of]).map((r) => ({ ...r, of }))))
     for (const e of fresh) {
       e.rush = 'wait'
+      this.batch.delete(e) // a new press: the retries used were another's
       if (e.state === 'undo') e.undoUntil = now
     }
     this.marks.push(...rows.map((r) => ({ ...r, rush: 'wait' as const })))
@@ -167,6 +172,7 @@ export class SendNowIntent {
     if (this.retry) clearTimeout(this.retry)
     for (const e of this.host.entries()) delete e.rush
     this.marks = []
+    this.guesses = []
     this.dropBudget()
     this.run = null
     this.engaged = false
@@ -211,9 +217,18 @@ export class SendNowIntent {
       for (const e of list) {
         if (e.rush && whereIs(e, mode, now) === 'out') { delete e.rush; changed = true }
       }
+      if (!this.asking && this.handOver(list)) changed = true
       // a row gone from the line takes its mark; so does one a marked message (or one that moved on) claims
       const marks = stillListed(this.marks, without(this.rows, [...claimsOf(list.filter((e) => e.rush)), ...this.host.spent()]))
-      if (marks.length !== this.marks.length) { this.marks = marks; changed = true }
+      if (marks.length !== this.marks.length) {
+        // the claim may be a guess like any other: the press comes back to the row if it is given up
+        const claimed = list.filter((e) => e.rush === 'wait').flatMap((of) => claimsOf([of]).map((r) => ({ ...r, of })))
+        for (const m of this.marks) {
+          if (m.rush === 'wait' && !marks.includes(m)) this.guesses.push(...claimed.filter((c) => c.at === m.at && c.text === m.text))
+        }
+        this.marks = marks
+        changed = true
+      }
       if (changed) this.host.emit()
       this.launch(now)
       this.arm(now)
@@ -221,6 +236,23 @@ export class SendNowIntent {
     this.engaged = this.asking !== null || this.marked()
     if (!this.engaged) this.dropBudget()
     this.host.pump()
+  }
+
+  /** A message given up, or one whose row is another send's after all, leaves the press (and the busy retries used) to that row. One that was read had it as its own. */
+  private handOver(list: readonly QueueEntry[]): boolean {
+    const before = this.marks.length
+    this.guesses = this.guesses.filter(({ of, text, at }) => {
+      const here = list.includes(of)
+      const over = !here || of.rush !== 'wait'
+      if (ruledOut(of, at) || (over && here && of.stage?.stage !== 'read')) {
+        const mark = { text, at, rush: 'wait' as const }
+        this.marks.push(mark)
+        if (this.batch.has(of)) this.batch.add(mark)
+        return false
+      }
+      return !over
+    })
+    return this.marks.length > before
   }
 
   private launch(now: number): void {
@@ -231,6 +263,7 @@ export class SendNowIntent {
     if (waiting.length === 0 && rows.length === 0) return
     if (waiting.some((e) => whereIs(e, this.host.stagesMode(), now) === 'way')) return
     if (![...waiting, ...rows].some((m) => this.batch.has(m))) this.dropBudget()
+    this.batch = new Set<unknown>([...waiting, ...rows])
     for (const e of [...waiting, ...rows]) e.rush = 'going'
     this.asking = { members: true, cut: false } // before anything is told: a re-entry finds the request outside
     this.host.emit()
@@ -265,7 +298,6 @@ export class SendNowIntent {
     const asked = this.asking
     if (this.host.stopped() || !asked) return
     if (o.kind === 'refused' && o.reason === 'busy' && this.tries < BUSY_RETRIES) {
-      this.batch = new Set<unknown>([...this.host.entries(), ...this.marks].filter((m) => m.rush === 'going'))
       this.retry = setTimeout(() => this.again(), BUSY_RETRY_BASE_MS * 2 ** this.tries++)
       return
     }
@@ -296,6 +328,7 @@ export class SendNowIntent {
 
   private end(): void {
     this.asking = null
+    this.guesses = this.guesses.filter((g) => g.of.rush === 'wait') // the request had the whole queue, their rows too
     this.host.emit()
     this.host.pump()
   }
