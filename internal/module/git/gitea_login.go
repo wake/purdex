@@ -17,8 +17,8 @@ const (
 )
 
 // teaLogin is one login of tea as far as this module needs it: what to name to `--login`, and the server it talks to
-// ("https://host[:port][/path]", no trailing slash).
-type teaLogin struct{ name, base string }
+// ("https://host[:port][/path]", no trailing slash). url is the same address as tea has it.
+type teaLogin struct{ name, base, url string }
 
 // knownLogin is a login with what an origin is compared against.
 type knownLogin struct {
@@ -102,7 +102,7 @@ func (t *teaRunner) readLogins() []knownLogin {
 		}
 		path := strings.TrimRight(u.EscapedPath(), "/")
 		l.sub = path != ""
-		l.teaLogin = teaLogin{name: r.Name, base: "https://" + strings.TrimSuffix(strings.ToLower(u.Host), ":443") + path}
+		l.teaLogin = teaLogin{name: r.Name, url: strings.TrimRight(r.URL, "/"), base: "https://" + strings.TrimSuffix(strings.ToLower(u.Host), ":443") + path}
 		list = append(list, l)
 	}
 	return list

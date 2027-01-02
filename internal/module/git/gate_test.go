@@ -231,3 +231,14 @@ func TestGiteaReview_A429StopsAnotherRunningLookupsNextCall(t *testing.T) {
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+func TestCached_ACallerThatLeftStartsNothing(t *testing.T) {
+	m := newModule(fakePanes{}, &fakeWorker{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := m.cached(ctx, remoteInfo{provider: "github", owner: "o", repo: "r", branch: "b"}, "review", func() (any, error) { return nil, nil })
+	assert.ErrorIs(t, err, context.Canceled)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	assert.Empty(t, m.reviews)
+}

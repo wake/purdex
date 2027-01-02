@@ -24,7 +24,7 @@ const (
 	testSHA = "0123456789abcdef0123456789abcdef01234567"
 )
 
-var workLogin = teaLogin{name: "work", base: teaBase}
+var workLogin = teaLogin{name: "work", base: teaBase, url: teaBase}
 
 // answer is one `tea api -i`: the status line and headers on stderr, the body on stdout, exit 0 whatever the status.
 func answer(status int, body string, headers ...string) step {
@@ -78,8 +78,8 @@ func TestTea_ArgsEnvAndDir(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "gitea", got.Provider)
 	assert.Equal(t, PR{Number: 4, URL: teaBase + "/o/r/pulls/4", Title: "t", State: "open"}, *got.PR)
-	assert.Equal(t, "api\n-i\n--login\nwork\nrepos/o/r/pulls?state=open&limit=50&head=feat%2Fa+b\n", readFile(t, dir, "args.1"))
-	assert.Equal(t, "api\n-i\n--login\nwork\nrepos/o/r/commits/"+testSHA+"/status?limit=50\n", readFile(t, dir, "args.2"))
+	assert.Equal(t, "api\n-i\n--login\nwork\n"+teaBase+"/api/v1/repos/o/r/pulls?state=open&limit=50&head=feat%2Fa+b\n", readFile(t, dir, "args.1"))
+	assert.Equal(t, "api\n-i\n--login\nwork\n"+teaBase+"/api/v1/repos/o/r/commits/"+testSHA+"/status?limit=50\n", readFile(t, dir, "args.2"))
 	env := "\n" + readFile(t, dir, "env.1")
 	assert.NotContains(t, env, "\nGITEA_")
 	assert.Contains(t, env, "\nNO_COLOR=1\n")
@@ -121,6 +121,22 @@ func TestTea_Errors(t *testing.T) {
 			assert.ErrorIs(t, err, c.want)
 		})
 	}
+	t.Run("a 429 already read counts though the process then hangs", func(t *testing.T) {
+		s := answer(429, "", "Retry-After: 600")
+		s.raw = "exec /bin/sleep 20"
+		tr, _ := teaFake(t, s)
+		tr.timeout = 2 * time.Second
+		var paused time.Duration
+		tr.limited = func(_ string, d time.Duration) { paused = d }
+		_, err := teaReview(tr)
+		assert.ErrorIs(t, err, errRateLimited)
+		assert.Equal(t, 10*time.Minute, paused)
+	})
+	t.Run("a status answer without its count", func(t *testing.T) {
+		tr, _ := teaFake(t, okJSON([]giteaPR{gpr(4, "feat/a b")}), answer(200, `{"message":"upstream unavailable"}`))
+		_, err := teaReview(tr)
+		assert.ErrorIs(t, err, errProviderFailed)
+	})
 	t.Run("the last status line counts", func(t *testing.T) {
 		s := okJSON([]giteaPR{})
 		s.errOut = "NOTE: a hint of tea, HTTP/1.1 500\nHTTP/1.1 301 Moved\nLocation: /x\n" + s.errOut
@@ -296,7 +312,7 @@ func TestTea_Checks(t *testing.T) {
 	})
 	t.Run("a relative link goes to the login's host, not its path", func(t *testing.T) {
 		tr, _ := teaFake(t, okJSON([]giteaPR{gpr(1, "b")}), combined(gstatus("failure", "a", "/git/o/r")))
-		got, err := tr.review(context.Background(), teaLogin{"work", teaBase + ":8443/git"}, "o", "r", "b")
+		got, err := tr.review(context.Background(), teaLogin{name: "work", base: teaBase + ":8443/git", url: teaBase + ":8443/git"}, "o", "r", "b")
 		require.NoError(t, err)
 		assert.Equal(t, teaBase+":8443/git/o/r", got.Checks.Failing[0].URL)
 	})

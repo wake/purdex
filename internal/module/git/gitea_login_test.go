@@ -54,20 +54,20 @@ func TestGiteaLogin_Matching(t *testing.T) {
 		name, origin, list string
 		want               teaLogin // zero: not supported
 	}{
-		{"https", base + "/o/r.git", one, teaLogin{"work", base}},
-		{"https, case and the default port", "https://Git.Example.Invalid:443/o/r", one, teaLogin{"work", base}},
+		{"https", base + "/o/r.git", one, teaLogin{name: "work", base: base}},
+		{"https, case and the default port", "https://Git.Example.Invalid:443/o/r", one, teaLogin{name: "work", base: base}},
 		{"https, another port", "https://git.example.invalid:8443/o/r", one, teaLogin{}},
-		{"https, the login's port", "https://git.example.invalid:8443/o/r", loginJSON(giteaLogin("p", base+":8443", "", "false")), teaLogin{"p", base + ":8443"}},
+		{"https, the login's port", "https://git.example.invalid:8443/o/r", loginJSON(giteaLogin("p", base+":8443", "", "false")), teaLogin{name: "p", base: base + ":8443"}},
 		{"https does not go by ssh_host", "https://ssh.example.invalid/o/r", one, teaLogin{}},
-		{"scp by ssh_host", "git@ssh.example.invalid:o/r.git", one, teaLogin{"work", base}},
-		{"ssh by the url's host, any port", "ssh://git@GIT.example.invalid:2222/o/r", one, teaLogin{"work", base}},
-		{"ssh_host with a port", "git@ssh.example.invalid:o/r", loginJSON(giteaLogin("w", base, "SSH.example.invalid:2222", "false")), teaLogin{"w", base}},
-		{"a login under a path", "git@git.example.invalid:o/r", loginJSON(giteaLogin("sub", base+"/git/", "", "false")), teaLogin{"sub", base + "/git"}},
+		{"scp by ssh_host", "git@ssh.example.invalid:o/r.git", one, teaLogin{name: "work", base: base}},
+		{"ssh by the url's host, any port", "ssh://git@GIT.example.invalid:2222/o/r", one, teaLogin{name: "work", base: base}},
+		{"ssh_host with a port", "git@ssh.example.invalid:o/r", loginJSON(giteaLogin("w", base, "SSH.example.invalid:2222", "false")), teaLogin{name: "w", base: base}},
+		{"a login under a path", "git@git.example.invalid:o/r", loginJSON(giteaLogin("sub", base+"/git/", "", "false")), teaLogin{name: "sub", base: base + "/git"}},
 		{"https, a login under a path is another site", base + "/o/r", loginJSON(giteaLogin("sub", base+"/git", "", "true")), teaLogin{}},
-		{"https, the login at the root and one under a path", base + "/o/r", loginJSON(giteaLogin("sub", base+"/git", "", "true"), giteaLogin("root", base, "", "false")), teaLogin{"root", base}},
-		{"accounts of one url: the default one", base + "/o/r", loginJSON(giteaLogin("a", base, "", "false"), giteaLogin("b", "https://GIT.example.invalid:443", "", "true")), teaLogin{"b", base}},
-		{"accounts of one url, a boolean default", base + "/o/r", loginJSON(giteaLogin("a", base, "", "false"), testLogin{"name": "b", "url": base, "default": true}), teaLogin{"b", base}},
-		{"accounts of one url, no default: the first", base + "/o/r", loginJSON(giteaLogin("a", base, "", "false"), giteaLogin("b", base, "", "false")), teaLogin{"a", base}},
+		{"https, the login at the root and one under a path", base + "/o/r", loginJSON(giteaLogin("sub", base+"/git", "", "true"), giteaLogin("root", base, "", "false")), teaLogin{name: "root", base: base}},
+		{"accounts of one url: the default one", base + "/o/r", loginJSON(giteaLogin("a", base, "", "false"), giteaLogin("b", "https://GIT.example.invalid:443", "", "true")), teaLogin{name: "b", base: base}},
+		{"accounts of one url, a boolean default", base + "/o/r", loginJSON(giteaLogin("a", base, "", "false"), testLogin{"name": "b", "url": base, "default": true}), teaLogin{name: "b", base: base}},
+		{"accounts of one url, no default: the first", base + "/o/r", loginJSON(giteaLogin("a", base, "", "false"), giteaLogin("b", base, "", "false")), teaLogin{name: "a", base: base}},
 		{"two urls match: no guess", "git@git.example.invalid:o/r", loginJSON(giteaLogin("a", base, "", "true"), giteaLogin("b", base+":8443", "", "false")), teaLogin{}},
 		{"an http login does not count", base + "/o/r", loginJSON(giteaLogin("a", "http://git.example.invalid", "git.example.invalid", "true")), teaLogin{}},
 		{"no match", "https://gitlab.example/o/r", one, teaLogin{}},
@@ -83,11 +83,17 @@ func TestGiteaLogin_Matching(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 				assert.Equal(t, "gitea", ri.provider)
-				assert.Equal(t, c.want, ri.login)
+				assert.Equal(t, c.want, teaLogin{name: ri.login.name, base: ri.login.base})
 			}
 			assert.Equal(t, "logins\nls\n--output\njson\n", readFile(t, teaDir, "args.1"))
 		})
 	}
+	t.Run("the address as tea has it is kept for the call", func(t *testing.T) { // tea compares hosts letter by letter, port included
+		m, d, teaDir, _ := giteaModule(t, base+"/o/r", step{out: loginJSON(giteaLogin("w", "https://GIT.example.invalid:443/", "", "true"))}, okJSON([]giteaPR{}), okJSON([]giteaPR{}))
+		_, err := m.review(context.Background(), d)
+		require.NoError(t, err)
+		assert.Contains(t, readFile(t, teaDir, "args.2"), "\nhttps://GIT.example.invalid:443/api/v1/repos/o/r/pulls?")
+	})
 	t.Run("a failed list is no login", func(t *testing.T) {
 		m, d, _, _ := giteaModule(t, base+"/o/r", step{out: one, code: 1})
 		_, err := m.locate(context.Background(), d)

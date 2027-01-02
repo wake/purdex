@@ -55,7 +55,8 @@ var (
 )
 
 // get runs one `tea api` GET of path and decodes its body into out. tea exits 0 whatever the HTTP status, so the status is read
-// from the response headers -i puts on stderr; those may hold cookies and never leave this function.
+// from the response headers -i puts on stderr; those may hold cookies and never leave this function. The address is given whole:
+// tea refuses it when the login of that name has been pointed at another host since the list was read.
 func (t *teaRunner) get(ctx context.Context, login teaLogin, tag, path string, out any) error {
 	switch err := ctx.Err(); { // the lookup's time is up: nothing further starts
 	case errors.Is(err, context.DeadlineExceeded):
@@ -74,7 +75,7 @@ func (t *teaRunner) get(ctx context.Context, login teaLogin, tag, path string, o
 	}
 	cctx, cancel := context.WithTimeout(ctx, orDefault(t.timeout, teaTimeout))
 	defer cancel()
-	body, stderr, err := execCapped(cctx, tag, exe, "/", teaEnv(), []string{"api", "-i", "--login", login.name, path}, maxTeaStderr)
+	body, stderr, err := execCapped(cctx, tag, exe, "/", teaEnv(), []string{"api", "-i", "--login", login.name, login.url + "/api/v1/" + path}, maxTeaStderr)
 	status, headers := 0, ""
 	if m := statusLineRe.FindAllSubmatchIndex(stderr, -1); m != nil {
 		last := m[len(m)-1]
@@ -88,13 +89,13 @@ func (t *teaRunner) get(ctx context.Context, login teaLogin, tag, path string, o
 		return errRemoteUnsupported
 	case errors.Is(err, context.Canceled):
 		return err
-	case errors.Is(err, errTimeout):
-		class = errProviderTimeout
-	case status == http.StatusTooManyRequests: // before the exit code, the body and its size
+	case status == http.StatusTooManyRequests: // before a timeout, the exit code, the body and its size
 		class = errRateLimited
 		if t.limited != nil {
 			t.limited(login.base, t.retryAfter(headers))
 		}
+	case errors.Is(err, errTimeout):
+		class = errProviderTimeout
 	case status == http.StatusUnauthorized:
 		class = errCLIUnauthenticated
 	case err != nil, status != http.StatusOK, json.Unmarshal(body, out) != nil:
@@ -157,7 +158,7 @@ type giteaPull struct {
 }
 
 type giteaStatus struct {
-	TotalCount int `json:"total_count"`
+	TotalCount *int `json:"total_count"` // nil: not a status answer
 	Statuses   []struct {
 		Status    string `json:"status"`
 		Context   string `json:"context"`
@@ -204,7 +205,7 @@ func (t *teaRunner) review(ctx context.Context, login teaLogin, owner, repo, bra
 	if err := t.get(ctx, login, "tea.status", root+"/commits/"+best.Head.SHA+"/status?limit=50", &st); err != nil {
 		return nil, err
 	}
-	if st == nil {
+	if st == nil || st.TotalCount == nil {
 		logTea("tea.status", errProviderFailed, http.StatusOK, 0)
 		return nil, errProviderFailed
 	}
@@ -220,7 +221,7 @@ func (t *teaRunner) review(ctx context.Context, login teaLogin, owner, repo, bra
 // giteaChecks counts a commit's statuses (the server already keeps only the latest of each context); nil when it has none,
 // whatever the combined state says.
 func giteaChecks(login teaLogin, st *giteaStatus) *Checks {
-	if st.TotalCount == 0 || len(st.Statuses) == 0 {
+	if *st.TotalCount == 0 || len(st.Statuses) == 0 {
 		return nil
 	}
 	cs := &Checks{Failing: []FailedCheck{}}
@@ -244,7 +245,7 @@ func giteaChecks(login teaLogin, st *giteaStatus) *Checks {
 	return cs
 }
 
-// giteaLink makes a status's link absolute (Gitea Actions gives a path, which goes to the login's host) and drops one with credentials.
+// giteaLink makes a status's link absolute (Gitea Actions gives a path, which goes to the login's host).
 func giteaLink(login teaLogin, link string) string {
 	if strings.HasPrefix(link, "/") && !strings.HasPrefix(link, "//") {
 		base, err := url.Parse(login.base)
@@ -252,9 +253,6 @@ func giteaLink(login teaLogin, link string) string {
 			return ""
 		}
 		link = "https://" + base.Host + link
-	}
-	if u, err := url.Parse(link); err != nil || u.User != nil {
-		return ""
 	}
 	return cleanURL(link)
 }

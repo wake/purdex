@@ -61,7 +61,7 @@ var errNoExe = errors.New("exec: not found")
 
 // execCapped is the one place that starts a child of this module: counted by execstat under tag, output capped at maxOutput
 // (errOutputLimit, with what was read before the stop), stderr kept in memory only (first maxErr bytes). A process that ran and
-// failed comes back as its *exec.ExitError, with stderr.
+// failed comes back as its *exec.ExitError, with stderr; so does one that ran out of time (errTimeout).
 func execCapped(ctx context.Context, tag, exe, dir string, env, args []string, maxErr int) (out, stderr []byte, err error) {
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -76,7 +76,7 @@ func execCapped(ctx context.Context, tag, exe, dir string, env, args []string, m
 	switch {
 	case ctx.Err() != nil:
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, nil, errTimeout
+			return nil, e.buf.Bytes(), errTimeout
 		}
 		return nil, nil, ctx.Err()
 	case o.hit:
