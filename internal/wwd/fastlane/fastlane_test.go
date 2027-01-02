@@ -860,3 +860,28 @@ func TestAFailedRecordOfTheResultIsReported(t *testing.T) {
 		t.Fatalf("result = %+v", res)
 	}
 }
+
+// --env is the caller's own word for one run: the manifest's limit on reserved names is not for it.
+func TestAllowEnvLetsANamedSecretThrough(t *testing.T) {
+	tk := task(t, "one-file")
+	tk.Env = []string{"LISTED_TOKEN"}
+	g := &fakeGate{}
+	req := Request{Root: tree(t), Task: tk, Args: []string{"a.test.ts"}, Gate: g, AllowEnv: []string{"FAKE_TOKEN", "PDX_TOKEN"},
+		Env: []string{"PATH=/bin", "FAKE_TOKEN=fake-do-not-leak", "LISTED_TOKEN=fake-do-not-leak", "PDX_TOKEN=fake-do-not-leak", "Z_TOKEN=fake-do-not-leak"}}
+	if got := req.Withheld(); !slices.Equal(got, []string{"Z_TOKEN"}) {
+		t.Errorf("withheld before the run = %v, want [Z_TOKEN]", envNames(got))
+	}
+	res, err := Run(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Cleanup()
+	for _, name := range []string{"FAKE_TOKEN", "LISTED_TOKEN", "PDX_TOKEN"} {
+		if !slices.Contains(g.calls[0].Env, name+"=fake-do-not-leak") {
+			t.Errorf("env lacks the expected %s", name)
+		}
+	}
+	if !slices.Equal(res.Withheld, []string{"Z_TOKEN"}) {
+		t.Errorf("withheld = %v, want [Z_TOKEN]", envNames(res.Withheld))
+	}
+}

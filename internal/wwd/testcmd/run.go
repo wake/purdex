@@ -87,6 +87,10 @@ func Run(ctx context.Context, o Options) int {
 		}
 		return failPrepare(o, err)
 	}
+	if len(o.Args.Env) > 0 { // a queued job runs in the environment of its host's wwd: saying nothing would look like it arrived
+		fmt.Fprintln(o.Stderr, "pdx test: --env is for a run here (--adhoc, or a task of the local fast lane): a queued job never gets the caller's values; nothing was submitted")
+		return ExitUsage
+	}
 	if code, stop := checkPool(ctx, o, o.Args.Task, p.Body.Labels); stop {
 		return code
 	}

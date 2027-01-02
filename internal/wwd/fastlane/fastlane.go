@@ -101,6 +101,8 @@ type Request struct {
 	// Env is the caller's environment; the command keeps it (warm caches are the point of the lane), apart from what looks like
 	// a secret and the task's env list does not name.
 	Env []string
+	// AllowEnv names variables to keep although they look like secrets (`pdx test --env`), beside the task's own list.
+	AllowEnv []string
 	// GateClass is the slot the run takes: "" is the light slot of a declared task, an undeclared command takes a heavy one.
 	GateClass Class
 	// TeeStdout and TeeStderr, when set, also receive the command's output as it is written (the log keeps it as well): a caller
@@ -159,7 +161,7 @@ func Run(ctx context.Context, req Request) (Result, error) {
 		return fail(&ArgError{Err: err})
 	}
 
-	env, withheld := withTaskEnv(req.Env, task.Env)
+	env, withheld := withTaskEnv(req.Env, task.Env, req.AllowEnv)
 	res.Withheld = withheld
 	var handle Handle
 	if req.Recorder != nil {
@@ -408,11 +410,14 @@ func finishFailed(h Handle, reason string, at time.Time) {
 }
 
 // withTaskEnv is the caller's environment without its secrets (redact.SecretEnv; a NAME entry of the task's env list keeps
-// one), with the task's fixed values (NAME=value entries) set over it, and the sorted names that were withheld. The fast lane
+// one, and so does allowEnv), with the task's fixed values (NAME=value entries) set over it, and the sorted names that were withheld. The fast lane
 // runs in the caller's own tree and environment — warm caches and tool setup are the point of the lane — so the allow list of a
 // worker's clean environment does not apply here. Names the runner reserves (WWD_*, PDX_*) are never taken from a manifest.
-func withTaskEnv(env, taskEnv []string) (out, withheld []string) {
+func withTaskEnv(env, taskEnv, allowEnv []string) (out, withheld []string) {
 	allowed, fixedValues := map[string]bool{}, []string(nil)
+	for _, name := range allowEnv {
+		allowed[name] = true
+	}
 	for _, e := range taskEnv {
 		name, _, fixed := strings.Cut(e, "=")
 		switch {
@@ -548,4 +553,11 @@ func tailCut(logPath string, n int, logCut bool) bool {
 		return true
 	}
 	return b[0] != '\n'
+}
+
+// Withheld names the variables of Env that the run will not get (what Result.Withheld will say), for a caller that has to
+// say it before the command starts.
+func (r Request) Withheld() []string {
+	_, withheld := withTaskEnv(r.Env, r.Task.Env, r.AllowEnv)
+	return withheld
 }
