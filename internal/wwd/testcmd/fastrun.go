@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,13 @@ func runFast(ctx context.Context, o Options, task *manifest.Task, req fastlane.R
 	if stream {
 		req.TeeStdout, req.TeeStderr = o.Stdout, o.Stderr
 	}
+	req.AllowEnv = o.Args.Env
+	// by its place, not by the word: a token typed by mistake can be a valid variable name
+	for i, name := range o.Args.Env {
+		if !slices.ContainsFunc(o.Env, func(kv string) bool { return strings.HasPrefix(kv, name+"=") }) {
+			fmt.Fprintf(o.Stderr, "pdx test: --env #%d: not set in this environment\n", i+1)
+		}
+	}
 	// The run's files stay after the command: the log path is printed, and wwd's sweep removes old ones.
 	out := ""
 	if o.LogDir != "" {
@@ -42,6 +50,9 @@ func runFast(ctx context.Context, o Options, task *manifest.Task, req fastlane.R
 		out = d
 	}
 	req.OutDir = out
+	if w := req.Withheld(); stream && len(w) > 0 { // streamed output can be long: said before the command starts too
+		fmt.Fprintln(o.Stderr, withheldLine(w, o.Args.AdHoc))
+	}
 	res, err := runWhenFree(ctx, o, task, req)
 	var argErr *fastlane.ArgError
 	switch {
@@ -84,6 +95,10 @@ func runFast(ctx context.Context, o Options, task *manifest.Task, req fastlane.R
 	}
 	if note != "" {
 		r.Notes = append(r.Notes, note)
+	}
+	// on success too: a test that skips for want of its variable passes. A streamed run that succeeded has said it already.
+	if !stream || res.State != wire.StateSucceeded {
+		r.Withheld, r.adHoc = res.Withheld, o.Args.AdHoc
 	}
 	r.Output = output
 	if stream {

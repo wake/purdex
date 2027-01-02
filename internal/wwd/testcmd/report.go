@@ -21,6 +21,9 @@ type Report struct {
 	CacheHit bool          `json:"cache_hit"`
 	Local    bool          `json:"local"`
 	Duration float64       `json:"duration_s"`
+	// Withheld names the variables a run here did not get because they look like secrets. It stands before the summary.
+	Withheld []string      `json:"withheld,omitempty"`
+	adHoc    bool          // the remedy for a withheld variable differs
 	Summary  *wire.Summary `json:"summary"`
 	LogPath  string        `json:"log_path,omitempty"` // a fast-lane run's log on this host
 	Notes    []string      `json:"notes,omitempty"`    // things the caller should know (the run was not recorded, …)
@@ -111,6 +114,9 @@ func Print(w io.Writer, r Report, asJSON bool) {
 		extra = append(extra, r.Reason)
 	}
 	fmt.Fprintf(w, "%s  (%s)\n", head, strings.Join(extra, ", "))
+	if len(r.Withheld) > 0 { // second: long failures or output must not push it out of sight
+		fmt.Fprintln(w, withheldLine(r.Withheld, r.adHoc))
+	}
 	if s := r.Summary; s != nil {
 		if s.Passed+s.Failed+s.Skipped > 0 {
 			fmt.Fprintf(w, "passed %d  failed %d  skipped %d\n", s.Passed, s.Failed, s.Skipped)
@@ -145,6 +151,15 @@ func Print(w io.Writer, r Report, asJSON bool) {
 	case r.ID != "" && r.State != wire.StateExpired:
 		fmt.Fprintf(w, "log: pdx jobs log %s\n", r.ID)
 	}
+}
+
+// withheldLine says which variables a run here did not get, and how to pass one.
+func withheldLine(names []string, adHoc bool) string {
+	how := "--env NAME, or name it in the task's env"
+	if adHoc {
+		how = "pdx test --adhoc --env NAME -- …"
+	}
+	return CleanLine(fmt.Sprintf("withheld %d secret-looking variable(s): %s (to pass one: %s)", len(names), strings.Join(names, ", "), how))
 }
 
 // cleanReport is r with every text field made terminal-safe (a copy: the summary is not changed in place).

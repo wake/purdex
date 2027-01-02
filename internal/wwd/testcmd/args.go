@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	wwdrun "github.com/wake/purdex/internal/wwd/run"
 	"github.com/wake/purdex/internal/wwd/wire"
 )
 
@@ -22,8 +23,8 @@ const (
 	ExitCancelled = 130 // cancelled, superseded, or the wait was interrupted
 )
 
-const Usage = `usage: pdx test <task> [args…] [--class dev|merge|release] [--detach] [--json]
-       pdx test --adhoc [--json] -- <command> [args…]
+const Usage = `usage: pdx test <task> [args…] [--class dev|merge|release] [--detach] [--json] [--env NAME]…
+       pdx test --adhoc [--json] [--env NAME]… -- <command> [args…]
        pdx test --list [--json]
   runs a task declared in .wwd/tasks.toml of this repo and prints its summary; the exit code is the job's own exit code.
   124 timeout · 130 cancelled · 3 wwd unreachable or too slow to answer · 4 manifest or argument error · 5 no host can take it · 6 expired in the queue
@@ -33,6 +34,8 @@ const Usage = `usage: pdx test <task> [args…] [--class dev|merge|release] [--d
   --json    print the report as one JSON object              --list     the tasks of this repo
   --adhoc   run a command that is not a declared task: here only, in this working tree, under a heavy slot, never through a
             shell, recorded as undeclared; it is not queued, so --detach and --class are refused
+  --env     NAME (repeatable): a run here gets this variable although it looks like a secret (those are otherwise withheld,
+            and named in the report). The name only, never NAME=value. A queued task refuses it.
   A task's arguments are checked against the manifest (files must exist, packages must be package patterns); put -- before an
   argument that starts with a dash.
 `
@@ -49,6 +52,8 @@ type Args struct {
 	NoCache bool
 	// AdHoc: an undeclared command (spec §8.3); Task and TaskArgs together are its argv.
 	AdHoc bool
+	// Env names the caller's variables to pass to a run here although they look like secrets (--env, once each).
+	Env []string
 }
 
 // Argv is the command of an ad-hoc call.
@@ -82,6 +87,19 @@ func ParseArgs(argv []string) (Args, error) {
 			a.NoCache = true
 		case w == "--adhoc":
 			a.AdHoc = true
+		case w == "--env" || strings.HasPrefix(w, "--env="):
+			name, inline := strings.CutPrefix(w, "--env=")
+			if !inline {
+				if i+1 >= len(argv) {
+					return a, fmt.Errorf("--env needs the name of a variable")
+				}
+				i++
+				name = argv[i]
+			}
+			if !wwdrun.ValidEnvName(name) { // the word is not repeated: it may hold a secret
+				return a, fmt.Errorf("--env takes the name of a variable only, never NAME=value (the value would be on the command line)")
+			}
+			a.Env = append(a.Env, name)
 		case w == "--class" || strings.HasPrefix(w, "--class="):
 			v := strings.TrimPrefix(w, "--class=")
 			if w == "--class" {
@@ -93,7 +111,7 @@ func ParseArgs(argv []string) (Args, error) {
 			}
 			a.Class = wire.JobClass(v)
 			if !a.Class.Valid() {
-				return a, fmt.Errorf("--class must be dev, merge or release, got %q", v)
+				return a, fmt.Errorf("--class must be dev, merge or release") // v is not repeated: it may be --env=NAME=value
 			}
 		default:
 			a.add(w) // not a known flag: a task name or argument; for --adhoc a word before --, which is refused
@@ -102,8 +120,8 @@ func ParseArgs(argv []string) (Args, error) {
 	}
 	switch {
 	case a.AdHoc && (a.List || a.Detach || a.Class != "" || a.NoCache || before > 0 || !rest || a.Task == ""):
-		return a, fmt.Errorf("--adhoc runs one command after --: pdx test --adhoc [--json] -- <command> [args…] (no task, --detach, --class or --list)")
-	case a.List && (a.Task != "" || len(a.TaskArgs) > 0 || a.Detach || a.Class != "" || a.NoCache):
+		return a, fmt.Errorf("--adhoc runs one command after --: pdx test --adhoc [--json] [--env NAME]… -- <command> [args…] (no task, --detach, --class or --list)")
+	case a.List && (a.Task != "" || len(a.TaskArgs) > 0 || a.Detach || a.Class != "" || a.NoCache || len(a.Env) > 0):
 		return a, fmt.Errorf("--list takes no task and no other option than --json")
 	case !a.List && a.Task == "":
 		return a, fmt.Errorf("a task name is needed (pdx test --list shows them)")
