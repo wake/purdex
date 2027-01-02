@@ -12,10 +12,10 @@
 
 檔案：`internal/redact/env.go`、`env_test.go`。
 
-`func SecretEnv(kv string) bool`，規則照規格第 1 節。沿用 `argv.go` 的 `urlPassword`。
+`func SecretEnv(kv string) bool`，規則照規格第 1 節。沿用 `argv.go` 的 `urlPassword` 與 `redact.go` 的 `prefixed` 樣式（同一個套件，直接用變數，不複製），不用 `longRun`。
 
 測試（表格）：
-- 中：`GITEA_TOKEN`、`X_MCP_TOKEN_CODEX`、`OPENAI_API_KEY`、`FAL_KEY`、`MYSQL_PWD`、`PGPASSWORD`、`SSHPASS`、`GITHUB_PAT`、`NPM_CONFIG__AUTH`、小寫 `npm_token`、`GIT_CONFIG_COUNT`／`KEY_0`／`VALUE_0`、`DATABASE_URL=postgres://u:fake@h/d`、`HTTPS_PROXY=http://fake@h`、`SLACK_WEBHOOK_URL`、`DATABASE_URL=postgresql://h/d?user=u&password=fake`。
+- 中：`GITEA_TOKEN`、`X_MCP_TOKEN_CODEX`、`OPENAI_API_KEY`、`FAL_KEY`、`MYSQL_PWD`、`PGPASSWORD`、`SSHPASS`、`GITHUB_PAT`、`NPM_CONFIG__AUTH`、小寫 `npm_token`、`GIT_CONFIG_COUNT`／`KEY_0`／`VALUE_0`、`DATABASE_URL=postgres://u:fake@h/d`、`HTTPS_PROXY=http://fake@h`、`SLACK_WEBHOOK_URL`、名字看不出來的 `PLAIN=sk-fake00000000` 與其他五種格式各一個假值、`DATABASE_URL=postgresql://h/d?user=u&password=fake`。
 - 不中：`PATH`、`HOME`、`PWD`、`OLDPWD`、`SSH_AUTH_SOCK`、`GIT_AUTHOR_NAME`、`GIT_ASKPASS`、`GIT_CONFIG_GLOBAL`、`GOFLAGS`、`TMPDIR`（長的英數路徑）、`KEYTIMEOUT`、沒有帳密的網址（含一般查詢參數）、`ssh://git@h/r`。
 
 ## Task 2：快車道不帶秘密，`env` 的名字可放行
@@ -37,7 +37,7 @@
 
 檔案：`internal/wwd/testcmd/fastrun.go`、`testcmd_test.go`、`adhoc_test.go`。
 
-`Withheld` 非空時，`runFast` 在 `Notes` 加一行變數名稱與放行方法（task 與 `--adhoc` 說法不同），成功與失敗都加。測試：兩種都有名稱、沒有值；沒有濾掉任何變數時沒有這一行。
+`Withheld` 非空時，`runFast` 在 `Notes` 加一行短的：數量、變數名稱、放行方法（task 與 `--adhoc` 說法不同），成功與失敗都加。測試：兩種都有名稱、沒有值；沒有濾掉任何變數時沒有這一行。
 
 ## Task 4：兩處會印出繼承環境的斷言
 

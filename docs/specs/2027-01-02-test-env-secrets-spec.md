@@ -57,7 +57,9 @@ wwd 下載 Go 模組與問工具版本時用自己的整份環境（`deps_gomod.
 3. `GIT_CONFIG_COUNT`、`GIT_CONFIG_KEY_<n>`、`GIT_CONFIG_VALUE_<n>`、`GIT_CONFIG_PARAMETERS` 整組不帶：值可以是 `http.extraHeader`，而且只拿掉其中一個會讓 git 直接報錯。
 4. 值是帶帳密的網址：`scheme://user:pass@…`，`http(s)://…@…`，或查詢參數的名稱中了規則 1、2（`postgresql://db/app?user=a&password=…`）。例如 `DATABASE_URL`、`HTTPS_PROXY`。
 
-不拿 `redact.String` 判斷值：它把 32 個以上的英數混合字串都當秘密，會誤中 macOS 的 `TMPDIR` 這類路徑。
+5. 值裡有 `internal/redact` 已認得的權杖格式：`Bearer …`、`sk-…`、`gh?_…`、`xox?-…`、`AKIA…`／`ASIA…`、`pdx?_…`。名字看不出來的權杖靠這條擋。
+
+只用 `redact` 的格式樣式，不用它的長字串規則（`redact.String` 的後半）：那條把 32 個以上的英數混合字串都當秘密，會誤中 macOS 的 `TMPDIR` 這類路徑。
 
 ### 2. 在本機執行端濾
 
@@ -71,7 +73,7 @@ wwd 下載 Go 模組與問工具版本時用自己的整份環境（`deps_gomod.
 - `--adhoc` 沒有宣告，所以沒有放行方式；需要就加一個 task。
 - 放行的變數不遮：列出來就是接受它可能被印出。文件要寫明這一點。
 
-報告的 `notes` 用一行列出這次沒帶的變數**名稱**（不列值），成功與失敗都列：靠變數開啟的測試少了變數會跳過並回報成功，只在失敗時列就看不到。task 的那一行說明用 `env` 放行，`--adhoc` 的說明要先宣告成 task。
+報告的 `notes` 用短短一行列出這次沒帶的變數數量與**名稱**（不列值），成功與失敗都列：靠變數開啟的測試少了變數會跳過並回報成功，只在失敗時列就看不到。task 的那一行說明用 `env` 放行，`--adhoc` 的說明要先宣告成 task。
 
 ### 4. 不做第二層遮罩
 
@@ -88,7 +90,7 @@ wwd 下載 Go 模組與問工具版本時用自己的整份環境（`deps_gomod.
 
 ## 殘餘
 
-- 名字與值都看不出來的秘密仍會帶入。
+- 名字與值都看不出來的秘密仍會帶入（lead 已接受）。
 - wwd 下載 Go 模組失敗時，輸出末 400 bytes 會跟著錯誤回到送件的主機，那個子行程帶的是 wwd 自己的環境。在 wwd 伺服端，另開 #4686。
 - 測試自己讀到的秘密（設定檔、鑰匙圈、另起 login shell）不在範圍。
 - 已經寫下的紀錄與權杖輪替由使用者決定，這張不碰。
