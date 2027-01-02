@@ -17,3 +17,15 @@ func TestQueue_HiddenSystemEntriesAreCounted(t *testing.T) {
 		t.Fatalf("hidden after the last dequeue = %d", got)
 	}
 }
+
+// #4672: Up takes the person's message and leaves the notifications queued.
+func TestQueue_NoticesStayQueuedThroughPopAll(t *testing.T) {
+	n := norm(t, qin(1, "enqueue", notice1), qin(2, "enqueue", "mine"), qin(3, "enqueue", "<system-reminder>r</system-reminder>"), bare(4))
+	if h, c := n.HiddenQueued(), n.QueuedNotices(); h != 2 || c != 1 {
+		t.Fatalf("hidden %d notices %d, want 2 and 1", h, c)
+	}
+	feed(t, n, qin(5, "popAll", "mine"))
+	if c, q := n.QueuedNotices(), queuedOf(n); c != 1 || len(q) != 0 {
+		t.Fatalf("after popAll: notices %d shown %+v, want 1 and none", c, q)
+	}
+}

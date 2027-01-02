@@ -74,6 +74,8 @@ type Normalizer interface {
 	MarkInterrupted(atMs int64) []convmodel.Change
 	Header() (title string, usage *convmodel.Usage, queued []convmodel.Queued)
 	HiddenQueued() int
+	// QueuedNotices is how many of those are task notifications, which Up leaves queued.
+	QueuedNotices() int
 	QueueCut() bool
 	// Settings is nil when there are none. Like Header's usage, a value handed out is never modified afterwards,
 	// pointees included: the Entry compares with it and encoders read it without a lock. Nothing to say is nil,
@@ -110,7 +112,8 @@ type Entry struct {
 	usage    *convmodel.Usage
 	settings *convmodel.Settings
 	queued   []convmodel.Queued // messages waiting in Claude Code's queue (user and peer)
-	hidden   int                // queued harness entries the header does not show (recall refuses while any)
+	hidden   int                // queued harness entries the header does not show (recall refuses unless all are notices)
+	notices  int                // the task notifications among them
 	cut      bool               // the queue may be missing rows (Normalizer.QueueCut)
 	bg       Background         // the background work Claude Code's last Stop listed (not in the transcript: set by SetBackground)
 	live     bool
@@ -380,7 +383,7 @@ func (e *Entry) rollFingerprint(off int64, line []byte) {
 func (e *Entry) refreshHeader() {
 	title, usage, queued := e.norm.Header()
 	settings := e.norm.Settings()
-	e.hidden = e.norm.HiddenQueued() // not on the wire, so not part of the revision
+	e.hidden, e.notices = e.norm.HiddenQueued(), e.norm.QueuedNotices() // not on the wire, so not part of the revision
 	cut := e.norm.QueueCut()
 	// DeepEqual: both carry pointers, fresh ones on every call
 	if title == e.title && reflect.DeepEqual(usage, e.usage) && reflect.DeepEqual(settings, e.settings) && sameQueued(queued, e.queued) && cut == e.cut {
@@ -449,6 +452,8 @@ type Header struct {
 	Queued   []convmodel.Queued // messages waiting in Claude Code's queue, oldest first
 	// HiddenQueued counts queued harness (system) entries that Queued leaves out; not on the wire.
 	HiddenQueued int
+	// QueuedNotices counts the task notifications among them; not on the wire.
+	QueuedNotices int
 	// QueueCut: the tracker is at its cap, or since the queue was last known empty it dropped a row or could not read a
 	// line, so a row's absence proves nothing.
 	QueueCut   bool
@@ -471,7 +476,7 @@ func (e *Entry) headerLocked() Header {
 		c := *e.usage
 		u = &c
 	}
-	return Header{Title: e.title, Usage: u, Settings: e.settings, Queued: append([]convmodel.Queued(nil), e.queued...), HiddenQueued: e.hidden, QueueCut: e.cut, Background: e.bg, Live: e.live, Status: e.status, Backend: e.backend}
+	return Header{Title: e.title, Usage: u, Settings: e.settings, Queued: append([]convmodel.Queued(nil), e.queued...), HiddenQueued: e.hidden, QueuedNotices: e.notices, QueueCut: e.cut, Background: e.bg, Live: e.live, Status: e.status, Backend: e.backend}
 }
 
 // Epoch is the random id of the current normalizer instance.

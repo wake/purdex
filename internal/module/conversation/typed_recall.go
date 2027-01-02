@@ -17,7 +17,7 @@ import (
 
 // POST /api/sessions/{code}/recall (K-1b; plan I5/I6, spec §2 step 0): take the messages waiting in Claude Code's queue back
 // out of the TUI. Up on an EMPTY input pops the person's queued messages joined by one "\n" (each trailing-whitespace trimmed); a peer's
-// stays queued (2.1.358, #4669). The check,
+// stays queued, and so does a task notification (2.1.358, #4669, #4672). The check,
 // Up and the read are not atomic, so a person typing meanwhile is possible: only a read that EQUALS that join is ours; it is
 // cleared with clear_if(that text) and answered 200 {text}. Any other non-empty read (a draft, history, a cut text) is
 // 409 recall_mismatch with no clear and no text: the terminal is left as it is. After Up the reads and the clear run on their
@@ -101,16 +101,18 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusConflict, "no_owner")
 		return
 	}
-	queued, hidden, ok := m.queuedOf(w, r.Context(), again.SessionID, m.observeStages) // the ledger looks first, to name the rows
+	notices := 0
+	queued, hidden, ok := m.queuedOf(w, r.Context(), again.SessionID, m.observeStages, // the ledger looks first, to name the rows
+		func(_ string, e *convfeed.Entry) { notices = e.Header().QueuedNotices })
 	if !ok {
 		return
 	}
 	switch {
-	case len(queued) == 0 && hidden == 0:
-		refuse(w, http.StatusConflict, "nothing_queued")
+	case hidden > notices || !allUser(queued):
+		refuse(w, http.StatusConflict, "recall_unsupported") // Up was not measured with a peer's text or another harness item
 		return
-	case hidden > 0 || !allUser(queued):
-		refuse(w, http.StatusConflict, "recall_unsupported") // a harness item beside them is not measured (#4672)
+	case len(queued) == 0:
+		refuse(w, http.StatusConflict, "nothing_queued")
 		return
 	}
 	want := joinQueued(queued)
