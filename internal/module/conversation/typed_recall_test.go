@@ -141,6 +141,7 @@ func TestRecall_RefusalsThatPressNothing(t *testing.T) {
 		{"empty", "nothing_queued", nil, ""},
 		{"peer", "recall_unsupported", []string{queueRow("enqueue", "a"), queueRow("enqueue", `<cross-session-message from="x">hi</cross-session-message>`)}, ""},
 		{"hidden system", "recall_unsupported", []string{queueRow("enqueue", "a"), queueRow("enqueue", "<task-notification>x</task-notification>")}, ""},
+		{"contentless enqueue", "recall_unsupported", []string{queueRow("enqueue", ""), queueRow("enqueue", "a")}, ""},
 		{"input not empty", "input_not_empty", []string{queueRow("enqueue", "a")}, "my draft"},
 	}
 	for _, c := range cases {

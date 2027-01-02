@@ -67,12 +67,12 @@ func TestQueue_FIFOWithSystemEntriesHidden(t *testing.T) {
 	if got := queuedOf(n); len(got) != 2 || got[0].Source != "user" || got[1].Source != "peer" {
 		t.Fatalf("header must hide the system entry, got %+v", got)
 	}
-	feed(t, n, qop(4, "dequeue")) // the oldest is the system entry, not "mine"
-	if got := texts(queuedOf(n)); !reflect.DeepEqual(got, []string{"user:mine", "peer:hello"}) {
+	feed(t, n, qop(4, "dequeue")) // the task notification waits: "mine" goes first
+	if got := texts(queuedOf(n)); !reflect.DeepEqual(got, []string{"peer:hello"}) {
 		t.Fatalf("queued = %v", got)
 	}
 	feed(t, n, qop(5, "dequeue"))
-	if got := texts(queuedOf(n)); !reflect.DeepEqual(got, []string{"peer:hello"}) {
+	if got := texts(queuedOf(n)); got != nil {
 		t.Fatalf("queued = %v", got)
 	}
 }
@@ -115,9 +115,9 @@ func TestQueue_CapAndTextCut(t *testing.T) {
 	}
 }
 
-func TestQueue_NonStringContentCounted(t *testing.T) {
+func TestQueue_NonStringContentIsHeld(t *testing.T) {
 	n := norm(t, qop(1, "enqueue", with("content", []any{"x"})), qop(2, "enqueue"), qop(3, "bogus"))
-	if len(queuedOf(n)) != 0 || n.Stats().Skipped["queue:content"] != 2 || n.Stats().Skipped["queue:op:bogus"] != 1 {
+	if len(queuedOf(n)) != 0 || n.HiddenQueued() != 2 || n.Stats().Skipped["queue:content"] != 0 || n.Stats().Skipped["queue:op:bogus"] != 1 {
 		t.Fatalf("queued %+v skipped %v", queuedOf(n), n.Stats().Skipped)
 	}
 }
