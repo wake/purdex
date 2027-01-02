@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Notification, powerMonitor, protocol, net } from 'electron'
+import { app, BrowserWindow, dialog, Menu, Notification, powerMonitor, protocol, net } from 'electron'
 import { appIpc } from './app-ipc'
 import { join, resolve } from 'path'
 import { WindowManager } from './window-manager'
@@ -35,7 +35,7 @@ protocol.registerSchemesAsPrivileged([{
   privileges: { standard: true, secure: true, supportFetchAPI: true },
 }])
 
-const windowManager = new WindowManager()
+const windowManager = new WindowManager(dialog)
 let presence: PresenceHandle | null = null
 const browserHostSessions = new BrowserHostSessions({
   access: (hostId) => presence?.hostAccess(hostId),

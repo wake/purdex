@@ -1,9 +1,13 @@
-import { BrowserWindow, app, ipcMain } from 'electron'
+import { BrowserWindow, app, ipcMain, type Dialog } from 'electron'
 import { join } from 'path'
 import { guardAppWindow } from './app-window-guard'
 import { ERR_ABORTED } from './ready-windows'
 
 const BUNDLED_URL = 'app://./index.html'
+/** A page that crashes this soon after a load crashed "in a row"; one that lasted longer starts the count over. */
+const CRASH_LOOP_MS = 10_000
+/** This many in a row, and the App asks instead of reloading. */
+const MAX_CRASHES = 3
 
 interface WindowInfo {
   id: string
@@ -18,6 +22,8 @@ export class WindowManager {
   private pendingUrls = new WeakMap<BrowserWindow, string>()
   private onWindowClosed?: (win: BrowserWindow) => void
   private onPageGone?: (win: BrowserWindow) => void
+
+  constructor(private readonly dialog: Pick<Dialog, 'showMessageBox'>) {}
 
   /** The App page of `win` crashed, or the next one (a reload) has taken over. */
   setOnPageGone(cb: (win: BrowserWindow) => void): void {
@@ -77,17 +83,38 @@ export class WindowManager {
       ipcMain.on('spa:ready', handler)
     }
 
+    let crashes = 0
+    let asking = false
+    let upSince: number | undefined // of the page there is; none from a crash until the next one has taken over
+    const lasted = () => upSince !== undefined && performance.now() - upSince >= CRASH_LOOP_MS
     win.webContents.on('render-process-gone', (_event, details) => {
       console.error(`[WindowManager] renderer crashed: ${details.reason}`)
+      crashes = lasted() ? 0 : crashes + 1
+      upSince = undefined
       // Not inside the event: loading a page there takes the whole App down (Electron 41).
       setImmediate(() => {
         if (win.isDestroyed()) return
         this.onPageGone?.(win)
-        this.loadSPA(win)
+        if (asking) return
+        if (crashes < MAX_CRASHES) return this.loadSPA(win)
+        asking = true
+        void this.askAfterCrashes(win).catch((err) => {
+          console.error('[WindowManager] could not ask after the crashes:', err)
+          return false
+        }).then((again) => {
+          asking = false
+          if (!again) return
+          crashes = 0
+          this.loadSPA(win)
+        })
       })
     })
     // Every way to reload, once the next document has taken over. An error page does too, and says so in its own event (as ReadyWindows).
-    win.webContents.on('did-navigate', () => this.onPageGone?.(win))
+    win.webContents.on('did-navigate', () => {
+      if (lasted()) crashes = 0
+      upSince = performance.now()
+      this.onPageGone?.(win)
+    })
     win.webContents.on('did-fail-provisional-load', (_event, code, _description, _url, isMainFrame) => {
       if (isMainFrame && code !== ERR_ABORTED) this.onPageGone?.(win)
     })
@@ -99,6 +126,22 @@ export class WindowManager {
     })
 
     return win
+  }
+
+  /** True: load the page again. The page, and the language chosen in it, is gone: the system's language it is. */
+  private async askAfterCrashes(win: BrowserWindow): Promise<boolean> {
+    // Not getLocale(): that one said en-US on a Mac set to Chinese.
+    const zh = app.getPreferredSystemLanguages()[0]?.startsWith('zh')
+    const { response } = await this.dialog.showMessageBox(win, {
+      type: 'error',
+      message: zh ? '畫面停止運作' : 'Page crashed',
+      buttons: zh ? ['重新載入', '結束 Purdex'] : ['Reload', 'Quit Purdex'],
+      defaultId: 0,
+      cancelId: 0, // also what a window closed meanwhile may answer: never Quit
+    })
+    if (win.isDestroyed()) return false
+    if (response === 1) app.quit()
+    return response === 0
   }
 
   private static readonly DEV_SERVER = 'http://100.64.0.2:5174'
@@ -146,7 +189,7 @@ export class WindowManager {
   getAll(excludeWebContents?: Electron.WebContents): WindowInfo[] {
     const excludeWin = excludeWebContents ? BrowserWindow.fromWebContents(excludeWebContents) : null
     return Array.from(this.windows.entries())
-      .filter(([, win]) => !win.isDestroyed() && win !== excludeWin)
+      .filter(([, win]) => !win.isDestroyed() && !win.webContents.isCrashed() && win !== excludeWin)
       .map(([id, win]) => ({ id, title: win.getTitle() || 'Purdex' }))
   }
 
@@ -185,7 +228,7 @@ export class WindowManager {
 
   handleMergeWorkspace(payload: string, targetWindowId: string): boolean {
     const target = this.windows.get(targetWindowId)
-    if (!target || target.isDestroyed()) return false
+    if (!target || target.isDestroyed() || target.webContents.isCrashed()) return false // the caller keeps it
     target.webContents.send('workspace:received', payload)
     target.show()
     target.focus()
