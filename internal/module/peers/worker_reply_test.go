@@ -3,6 +3,7 @@ package peers
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	ipeers "github.com/wake/purdex/internal/peers"
@@ -12,7 +13,7 @@ import (
 
 // A worker's message to a session on its own host (#4739) offers its process's
 // inbox as the reply address only while its mailbox could not take the answer.
-// Its pdx address is there either way.
+// Its pdx address is there either way, with the ref when it is the only way back.
 func TestSend_AWorkersReplyAddress(t *testing.T) {
 	worker := []execpeers.Row{{ExecutionID: "E1", SessionID: targetSessionID, Cwd: "/w", State: "running", PID: targetPID}}
 	unlisted := errors.New("the list timed out")
@@ -34,6 +35,9 @@ func TestSend_AWorkersReplyAddress(t *testing.T) {
 			if tc.nex != nil {
 				s.withExecutions(tc.nex)
 			}
+			if name == "native" { // an idle worker's name can be given to another conversation
+				s.nameAs("same-name", targetSessionID, localPeerSessionID)
+			}
 			req := s.localSendReq()
 			req.To = localAlias + "/" + ipeers.RefID(localPeerSessionID)
 			me := s.originAddress()
@@ -54,6 +58,8 @@ func TestSend_AWorkersReplyAddress(t *testing.T) {
 			want := ""
 			if tc.inbox {
 				want = "uds:" + s.targetSock
+			} else {
+				me += " [" + strings.TrimPrefix(ipeers.RefID(targetSessionID), "_") + "]"
 			}
 			if fr.From != want || wrap.From != want {
 				t.Errorf("from = %q, in the wrapper %q, want %q in both", fr.From, wrap.From, want)

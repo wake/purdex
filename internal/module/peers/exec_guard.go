@@ -22,7 +22,8 @@ func (m *Module) ownEnvelope(ctx context.Context, snap configSnapshot) ipeers.En
 // repliesByMailbox reports whether an answer to origin must go by its pdx
 // address: origin is a worker, or may be one while workers cannot be listed,
 // and its mailbox takes peer messages. Its own inbox belongs to one turn's
-// process, which may be gone by then. With the mailbox closed that inbox is
+// process, which may be gone by then; the address goes with its ref, since an
+// idle worker's name can be given to another conversation. With the mailbox closed that inbox is
 // the only way back, so it stays.
 func (m *Module) repliesByMailbox(origin ipeers.PeerRecord) bool {
 	if origin.RowKind != ipeers.RowKindExecution && origin.Reason != ipeers.ReasonExecutionsUnavailable {
