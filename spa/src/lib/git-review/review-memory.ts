@@ -16,12 +16,14 @@ export interface FeedbackState {
 }
 
 export interface ReviewState {
-  /** The place (repo root and branch) the request was made for, or the one its answer names: an answer for another one is not this one's. */
+  /** The place (repo root and branch) the request was made for: an answer for another one is not this one's. */
   at: string
   review?: GitReview
   /** The last request's error code ('offline' for a network failure); the old `review` stays. */
   error?: string
   loading: boolean
+  /** The last answer named another branch (HEAD moved in between) and was dropped: ask again, until one for this place comes. */
+  again?: boolean
   /** Not touched by a refresh of the same place: it is content the user has yet to confirm. */
   feedback?: FeedbackState
 }
@@ -63,10 +65,13 @@ export function refreshReview(key: string, hostId: string, sessionId: string, at
       inflight.delete(key)
       const root = at.split('\0')[0]
       providers.set(`${hostId}\0${root}`, review.provider)
-      const got = review.branch ? reviewPlace({ root, branch: review.branch }) : at
       const cur = states.get(key)
-      if (cur?.at !== got) abortFeedback(key)
-      put(key, { ...(cur?.at === got ? cur : {}), at: got, review, error: undefined, loading: false })
+      const kept = cur?.at === at ? cur : undefined
+      if (review.branch && reviewPlace({ root, branch: review.branch }) !== at) {
+        put(key, { ...kept, at, loading: false, again: true })
+        return
+      }
+      put(key, { ...kept, at, review, error: undefined, loading: false, again: undefined })
     },
     (e: unknown) => {
       if (inflight.get(key) !== ac) return

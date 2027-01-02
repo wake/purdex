@@ -63,20 +63,30 @@ describe('refreshReview', () => {
     expect(readReview(K)).toEqual({ at: 'other', error: 'rate_limited', loading: false })
   })
 
-  it('an answer for another branch than the one asked about is kept as that branch\u2019s, without the old answer\u2019s preview', async () => {
+  it('an answer for another branch is dropped: the old answer, its preview and what was sent stay, until one for this branch comes', async () => {
     const calls = pending()
     const A = '/r\0a'
+    const data = { provider: 'github' } as GitReviewFeedback
     refreshReview(K, 'h', 's', A)
     calls[0].ok({ ...rv(1), branch: 'a' })
     await flush()
-    expect(readReview(K)).toMatchObject({ at: A, review: { pr: { number: 1 } } })
-    feedbackMock.mockResolvedValue({ provider: 'github' })
+    feedbackMock.mockResolvedValue(data)
     openFeedback(K, 'h', 's')
     await flush()
+    feedbackTaken(K, data, 1, 2)
     refreshReview(K, 'h', 's', A)
     calls[1].ok({ ...rv(2), branch: 'b' })
     await flush()
-    expect(readReview(K)).toEqual({ at: '/r\0b', review: { ...rv(2), branch: 'b' }, error: undefined, loading: false })
+    const kept = { at: A, review: { ...rv(1), branch: 'a' }, loading: false, feedback: { loading: false, data, taken: 1 } }
+    expect(readReview(K)).toEqual({ ...kept, again: true })
+    refreshReview(K, 'h', 's', A)
+    calls[2].fail(new Error('x'))
+    await flush()
+    expect(readReview(K)).toEqual({ ...kept, again: true, error: 'offline' })
+    refreshReview(K, 'h', 's', A)
+    calls[3].ok({ ...rv(3), branch: 'a' })
+    await flush()
+    expect(readReview(K)).toEqual({ ...kept, review: { ...rv(3), branch: 'a' } })
   })
 
   it.each([undefined, ''])('an answer that names no branch (%j) is for the place asked about', async (branch) => {

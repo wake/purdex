@@ -42,7 +42,7 @@ export function useGitReview({ key, hostId, sessionId, visible, status }: Args):
     const ask = () => refreshReview(key, hostId, sessionId, reviewPlace(status))
     const gitea = knownProvider(hostId, status.root) === 'gitea'
     const fresh = p?.status !== status
-    const wanted = !gitea || pressed.current || p?.place !== place || state?.at !== place // the last: it was answered for another branch
+    const wanted = !gitea || pressed.current || p?.place !== place || state?.again
     if (fresh || front) pressed.current = false
     if (front || (fresh && wanted)) { ask(); return }
     // `state` is a dependency: every answer and every failure re-arms the timer (a failed poll keeps the old answer, so it is tried

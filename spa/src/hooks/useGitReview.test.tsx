@@ -291,16 +291,20 @@ describe('a Gitea host', () => {
     serves(() => ({ ...gitea(), branch: 'c' })) // HEAD was on c for a moment; every status says b
     const { rerender } = mount()
     await settle()
-    serves(() => ({ ...gitea(), branch: 'b' }))
     rerender({ visible: true, status: S1 })
     await settle()
     expect(calls()).toBe(1)
+    fails() // a failure does not settle it
     rerender({ visible: true, status: status('2') })
     await settle()
     expect(calls()).toBe(2)
+    serves(() => ({ ...gitea(), branch: 'b' }))
     rerender({ visible: true, status: status('3') })
     await settle()
-    expect(calls()).toBe(2)
+    expect(calls()).toBe(3)
+    rerender({ visible: true, status: status('4') })
+    await settle()
+    expect(calls()).toBe(3)
   })
 
   it('says nothing about another repository', async () => {
