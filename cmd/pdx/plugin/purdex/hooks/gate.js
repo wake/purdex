@@ -264,6 +264,11 @@ async function withDeadline($, work) {
 // a word that needs no quoting in a shell
 const word = (s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(String(s)) ? String(s) : sq(s))
 
+// unquoted is the text without what is quoted or escaped, where an operator joins nothing and a $ before the closing quote begins nothing; the
+// beginning of a $'…' stays. With a # or a << it is the text as it came: the quotes
+// of a comment or a here-document pair with nothing, and reading too much only names fewer.
+const unquoted = (s) => (/#|<</.test(s) ? s : s.replace(/(\$(?:\\\n)*')|'[^']*'|"(?:[^"\\]|\\.)*"|\\./gs, '$1'))
+
 // entryCandidates are the commands of a call that the entry is asked about, in order, with where each stands in the text and the
 // directory it runs in as far as `cd` words say (a relative one is pdx's to resolve from the session's directory), and a key naming
 // the command and that directory. ok is false when the directory cannot be known: a cd the hook cannot read, or a command that is
@@ -278,6 +283,8 @@ export function entryCandidates(command) {
   let ok = true
   let cded = false // a cd has changed the directory: from here on only `&&` carries it
   let prevEnd = 0
+  // what stands in backticks is read as words, so a piece of a value could pass for a name; in $'…' a quote is read as closing one that it does not
+  const names = !command.includes('`') && !/\$(?:\\\n)*'/.test(unquoted(command))
   // names of the exports that surely ran in this shell: `held` through `;`, a newline and `&&`; `chained` (an export that itself
   // follows `&&`) only while `&&` goes on. After a control word no more are counted.
   let held = []
@@ -288,9 +295,10 @@ export function entryCandidates(command) {
     if (cded && !/^\s*&&(\s|$)/.test(command.slice(prevEnd, c.at))) ok = false
     // how this command is reached from the one before: anything else than `&&`, `;` or a newline is not to be told
     const first = prevEnd === 0
-    const gap = command.slice(prevEnd, c.at).replace(/^(?:[ \t]|\\\n)+/, '')
+    const gap = unquoted(command.slice(prevEnd, c.at)).replace(/^(?:[ \t]|\\\n)+/, '')
     const link = gap.includes('|') ? 'unknown' : gap.startsWith('&&') || (first && gap.includes('&&')) ? 'and' : first || /^[;\n]/.test(gap) ? 'seq' : 'unknown'
-    if (link !== 'and') chained = []
+    // `&& A=1; `: a segment of assignments alone stood between, and the `&&` ended with it
+    if (link !== 'and' || /[;\n]/.test(gap.replace(/^&&\s*/, ''))) chained = []
     if (link === 'unknown') held = []
     prevEnd = c.end
     if (base(c.first) === 'cd') {
@@ -304,7 +312,7 @@ export function entryCandidates(command) {
       (link === 'and' ? chained : held).push(...c.argv.slice(1).filter((w) => ASSIGN.test(w)).map(assignedName))
     }
     if (!TOOLS.has(base(c.first)) && !isGatedBin(c)) continue
-    out.push({ ...c, cwd, ok, env: [...new Set([...held, ...chained, ...c.assigned])], key: JSON.stringify([cwd, c.argv]) })
+    out.push({ ...c, cwd, ok, env: names ? [...new Set([...held, ...chained, ...c.assigned])] : [], key: JSON.stringify([cwd, c.argv]) })
   }
   return out
 }
@@ -342,6 +350,13 @@ const pdxAdhoc = (cfg, c) => sq(cfg.bin) + ' test --adhoc' + envFlags(c.env) + '
 const pdxTest = (cfg, c, a) => {
   const args = Array.isArray(a.args) ? a.args : []
   return sq(cfg.bin) + ' test' + envFlags(a.queued === true ? [] : c.env) + ' ' + word(a.task) + (args.length ? (args.some((x) => x.startsWith('-')) ? ' -- ' : ' ') + args.map(word).join(' ') : '')
+}
+
+// queuedNote names what the call sets for a command that now goes to the queue, where it does not arrive. Names only, never a value.
+const queuedNote = (task, names) => {
+  const set = names.map((n) => n + '=… ').join('') + 'pdx test'
+  return 'Purdex mod：' + task + ' 要排佇列，拿不到這次呼叫設定的環境變數：' + names.join('、') + '。需要它們時，先看能不能縮到在本機跑的 task（例如單一套件或單一檔案）：' + set + envFlags(names) + ' <task> <參數>；' +
+    '不能縮就用 ' + set + ' --adhoc' + envFlags(names) + ' -- <指令>（占 heavy 名額，只在本機跑）。'
 }
 
 // planEntry is what the entry makes of a call: { deny } to refuse it, or { command, background, notes } (notes only when nothing
@@ -389,6 +404,8 @@ async function planEntry($, e, cfg, wasBackground) {
     const [b2, a2] = await Promise.all([verdict($, e.command, false), verdict($, command, true)])
     if (b2 !== null && b2 === a2) background = true
   }
+  // (the rewrites stand last to first here)
+  for (const n of new Set(rewrites.filter((r) => r.a.queued === true && r.c.env.length).map((r) => queuedNote(r.a.task, r.c.env)))) notes.unshift(n)
   const onlyAdhoc = rewrites.every((r) => r.adhoc)
   notes.unshift((onlyAdhoc
     ? 'Purdex mod 依這個 repo 的 .wwd/tasks.toml（[entry].mode = rewrite）把沒有對應 task 的測試／建置指令改成 pdx test --adhoc 執行（占用 heavy 名額，不是 task），實際執行的是：'

@@ -395,18 +395,29 @@ const EXPORT_NOT_COUNTED = [
   // a segment of assignments alone is no command: what joins it to the export still counts
   'A=1 || export X=1; go test ./x',
   'A=1 && export X=1; go test ./x',
+  'false && export X=1 && A=1; go test ./x',
+  // a quote in a comment does not pair with a later one
+  "false && export X=1 && A=1 # it's\nA='b' go test ./x",
 ]
 for (const typed of EXPORT_NOT_COUNTED) {
   test(`an export that may not have reached the run is not named: ${JSON.stringify(typed)}`, async ($, on) => {
     const r = rig(on, entryAnswer({ 'go test ./x': GO_PKG }), () => BASH_OK, ENTRY_ON)
     await bash($, typed)
-    expect(r.ran[0].command).toBe(typed.replace('go test ./x', "'pdx' test go-pkg ./x"))
+    const own = typed.match(/(A)='b' go test/)?.[1]
+    expect(r.ran[0].command).toBe(typed.replace('go test ./x', `'pdx' test ${own ? `--env ${own} ` : ''}go-pkg ./x`))
   })
 }
 
 const NAMED: [string, string][] = [
   ['export X=1; go test ./x', "export X=1; 'pdx' test --env X go-pkg ./x"],
   ['export X=1\ntrue && go test ./x', "export X=1\ntrue && 'pdx' test --env X go-pkg ./x"],
+  ['export X=1 && A=1; go test ./x', "export X=1 && A=1; 'pdx' test --env X go-pkg ./x"],
+  ['true && export X=1 &&\ngo test ./x', "true && export X=1 &&\n'pdx' test --env X go-pkg ./x"],
+  // an operator inside quotes, or escaped, joins nothing
+  ["true && export X=1 && A='a;b' go test ./x", "true && export X=1 && A='a;b' 'pdx' test --env X --env A go-pkg ./x"],
+  ['true && export X=1 && A="\\";b" go test ./x', `true && export X=1 && A="\\";b" 'pdx' test --env X --env A go-pkg ./x`],
+  ["export X=1; A='x|y' go test ./x", "export X=1; A='x|y' 'pdx' test --env X --env A go-pkg ./x"],
+  ['export X=1; A=x\\|y go test ./x', "export X=1; A=x\\|y 'pdx' test --env X --env A go-pkg ./x"],
   ['cd sub && export X=1 && go test ./x', "cd sub && export X=1 && 'pdx' test --env X go-pkg ./x"],
   ['X+=1 go test ./x', "X+=1 'pdx' test --env X go-pkg ./x"],
   ['export X+=1; go test ./x', "export X+=1; 'pdx' test --env X go-pkg ./x"],
@@ -423,6 +434,84 @@ test('a queued rewrite gets no --env: the caller\'s values do not reach the queu
   const r = rig(on, entryAnswer({ 'go test ./x': { ...GO_PKG, queued: true } }), () => BASH_OK, ENTRY_ON)
   await bash($, 'export B=2 && A=1 go test ./x')
   expect(r.ran[0].command).toBe("export B=2 && A=1 'pdx' test go-pkg ./x")
+})
+
+// What the call assigns does not reach a queued job, and the run may still pass (a golden file not written, a test skipped): the note says
+// which names, and never a value (#4688).
+const QUEUED_NOTE = '拿不到這次呼叫設定的環境變數'
+const noteOf = (out: any) => (out.context ?? []).filter((n: string) => n.includes(QUEUED_NOTE))
+test('a queued rewrite says which of the names set in the call do not reach it, and no value', async ($, on) => {
+  const r = rig(on, entryAnswer({ 'go test ./x': { ...GO_PKG, queued: true } }), () => BASH_OK, ENTRY_ON)
+  const out = await bash($, 'export B_TOKEN=fake-do-not-leak && A=fake-too go test ./x')
+  expect(r.ran[0].command).toBe("export B_TOKEN=fake-do-not-leak && A=fake-too 'pdx' test go-pkg ./x") // still queued, as before
+  const [note, ...more] = noteOf(out)
+  expect(more).toEqual([])
+  expect(note).toContain('go-pkg 要排佇列')
+  expect(note).toContain('B_TOKEN、A。')
+  expect(note).toContain('B_TOKEN=… A=… pdx test --env B_TOKEN --env A <task> <參數>')
+  expect(note).toContain('B_TOKEN=… A=… pdx test --adhoc --env B_TOKEN --env A -- <指令>')
+  expect(note).toContain('heavy')
+  expect(note).not.toContain('fake')
+})
+
+const QUEUED_LINT = { action: 'rewrite', task: 'lint', queued: true }
+const NO_QUEUED_NOTE: [string, string][] = [
+  ['nothing is assigned', 'make lint'],
+  ['the run is here and gets the values', 'A=1 go test ./x'],
+  ['the assignment is to another command, which runs here', 'make lint && A=1 go test ./x'],
+]
+for (const [name, typed] of NO_QUEUED_NOTE) {
+  test(`no note about names that do not reach the queue: ${name}`, async ($, on) => {
+    rig(on, entryAnswer({ 'go test ./x': GO_PKG, 'make lint': QUEUED_LINT }), () => BASH_OK, ENTRY_ON)
+    expect(noteOf(await bash($, typed))).toEqual([])
+  })
+}
+
+test('two queued commands: a note for each, in order, with its own names once', async ($, on) => {
+  rig(on, entryAnswer({ 'go test ./x': { ...GO_PKG, queued: true }, 'make lint': QUEUED_LINT }), () => BASH_OK, ENTRY_ON)
+  const notes = noteOf(await bash($, 'A=1 make lint && B=2 A=3 go test ./x'))
+  expect(notes.map((n: string) => n.slice(n.indexOf('：') + 1, n.indexOf('。')))).toEqual(
+    ['lint 要排佇列，拿不到這次呼叫設定的環境變數：A', 'go-pkg 要排佇列，拿不到這次呼叫設定的環境變數：B、A'])
+})
+
+test('a queued command that stands twice says its piece once', async ($, on) => {
+  rig(on, entryAnswer({ 'make lint': QUEUED_LINT }), () => BASH_OK, ENTRY_ON)
+  expect(noteOf(await bash($, 'A=1 make lint && A=2 make lint')).length).toBe(1)
+})
+
+// A $ that ends a quoted word is a $, not the beginning of a $'…'.
+const DOLLAR: [string, string][] = [
+  ["X_TOKEN=a go test ./x -run '^TestA$'", "X_TOKEN=a 'pdx' test --env X_TOKEN go-pkg ./x"],
+  ["grep -E 'foo$' f && X_TOKEN=a go test ./x", "grep -E 'foo$' f && X_TOKEN=a 'pdx' test --env X_TOKEN go-pkg ./x"],
+  [`echo "$'" && X_TOKEN=a go test ./x`, `echo "$'" && X_TOKEN=a 'pdx' test --env X_TOKEN go-pkg ./x`],
+]
+for (const [typed, ran] of DOLLAR) {
+  test(`a $ at the end of a quoted word: ${JSON.stringify(typed)}`, async ($, on) => {
+    const r = rig(on, entryAnswer({ 'go test ./x': GO_PKG, 'go test ./x -run ^TestA$': GO_PKG }), () => BASH_OK, ENTRY_ON)
+    await bash($, typed)
+    expect(r.ran[0].command).toBe(ran)
+  })
+}
+
+// What stands in backticks is read as words: a piece of a value could pass for a name. In $'…' a quote is read as closing one that it does not.
+for (const typed of ["export T=`printf %s 'fakepiece='` && make lint", 'T=`x fakepiece=1` make lint', "false && export T=1 && A=$'a\\''\nB=\\' make lint",
+  "# it's\nfalse && export T=1 && A=$'a\\''\nB=\\' make lint", // the quote of a comment would hide the $'
+  "cat <<EOF\n'\nEOF\nfalse && export T=1 && A=$'a\\''\nB=\\' make lint", // and so would one in a here-document
+  "false && export T=1 && A=$\\\n'a\\''\nB=\\' make lint"]) {
+  test(`a call whose quoting is not surely read names nothing: ${JSON.stringify(typed)}`, async ($, on) => {
+    const r = rig(on, entryAnswer({ 'make lint': QUEUED_LINT, 'go test ./x': GO_PKG }), () => BASH_OK, ENTRY_ON)
+    expect(noteOf(await bash($, typed))).toEqual([])
+    await bash($, typed.replace('make lint', 'go test ./x'))
+    expect(r.ran[1].command).not.toContain('--env')
+  })
+}
+
+test('a rewrite that is not made says nothing about the queue', async ($, on) => {
+  const r = rig(on, entryAnswer({ 'go test ./x': { ...GO_PKG, queued: true } }), () => BASH_OK, ENTRY_ON)
+  r.verdict = (c) => (c.includes('pdx') ? 'ask' : 'allow')
+  const out = await bash($, 'A=1 go test ./x')
+  expect(r.ran[0].command).toBe('A=1 go test ./x')
+  expect(noteOf(out)).toEqual([])
 })
 
 // A cd carries to the commands after it only along `&&`: after `;`, `||`, a pipe or a newline the command runs wherever the shell
