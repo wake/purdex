@@ -85,16 +85,18 @@ func (m *Module) sessionCodeOf(ctx context.Context, o team.Origin) string {
 	return code
 }
 
-// generationMemo reads the tmux generation and the pane listing once each for a roster build (or a relay sweep): the server has one, so the first pane that answers settles it
-// (a pane that does not answer is tried again with the next session, at most maxGenerationMisses times). Each entry is then
-// checked against it on its own (startedUnderServer).
+// generationMemo reads the tmux generation once for a roster build or a relay sweep: the server has one, so the first pane that
+// answers settles it (a pane that does not answer is tried again with the next session, at most maxGenerationMisses times). Each
+// entry is then checked against it on its own (startedUnderServer). The pane listing is read once too (nameOf).
 type generationMemo struct {
 	m      *Module
-	ctx    context.Context // one budget for the build (originProbeTimeout)
+	ctx    context.Context // one budget for all of it (originProbeTimeout)
 	val    string
 	misses int
-	listed bool
-	places map[string]tmux.PanePlacement // by pane id; nil when the listing failed
+
+	listed  bool // the pane listing was asked for
+	listErr error
+	places  map[string]tmux.PanePlacement // by pane id
 }
 
 const maxGenerationMisses = 3
@@ -117,23 +119,31 @@ func (g *generationMemo) of(o team.Origin) string {
 	return g.val
 }
 
-// nameOf is the name the tmux session of o has now; "" when tmux cannot say (not in tmux, no answer, a pane linked into sessions the
-// listing cannot tell apart, an entry older than the server). The listing is read before the generation: if tmux restarts between the
-// two, an entry it listed started before the new server and is refused, so a reused pane id never names it.
-func (g *generationMemo) nameOf(o team.Origin) string {
+// nameOf is the name the tmux session of o has now; "" when it is in none (not in tmux, its pane is not listed, an entry older than
+// the server). sure is false when tmux cannot say: no answer, or a pane linked into sessions the listing cannot tell apart. The listing
+// is read before the generation: if tmux restarts between the two, an entry it listed started before the new server and is refused, so
+// a reused pane id does not name it (startedUnderServer compares whole seconds: a restart in the very second it started passes).
+func (g *generationMemo) nameOf(o team.Origin) (name string, sure bool) {
 	pane := originPane(o.Tmux)
 	if pane == "" || g.m.tmux == nil {
-		return ""
+		return "", true
 	}
 	if !g.listed {
 		g.listed = true
-		g.places, _ = g.m.tmux.ListPanePlacements(g.ctx)
+		ctx, cancel := context.WithTimeout(g.ctx, originProbeTimeout/2) // a listing that hangs leaves time for the generation
+		defer cancel()
+		g.places, g.listErr = g.m.tmux.ListPanePlacements(ctx)
 	}
-	name := g.places[pane].SessionName
-	if name == "" || g.of(o) == "" {
-		return ""
+	p, ok := g.places[pane]
+	switch {
+	case g.listErr != nil || p.Ambiguous:
+		return "", false
+	case !ok || p.SessionName == "":
+		return "", true
+	case g.of(o) == "":
+		return "", g.val != ""
 	}
-	return name
+	return p.SessionName, true
 }
 
 // seat puts on a live seat what tmux says of it now; the registry's name stands when tmux cannot name it.
@@ -141,23 +151,8 @@ func (g *generationMemo) seat(s *team.RosterSession, o team.Origin) {
 	if !s.Live {
 		return
 	}
-	if name := g.nameOf(o); name != "" {
+	if name, _ := g.nameOf(o); name != "" {
 		s.TmuxSession = name
 	}
 	s.TmuxInstance = g.of(o)
-}
-
-// statusNameOf is the tmux session name the agent module holds a local member's status under: the one tmux gives now, else the
-// stored one. A registry that cannot be read is an error, not the stored name: the caller's verdict cannot be undone.
-func (g *generationMemo) statusNameOf(mr memberRow) (string, error) {
-	o, live, err := g.m.origins.ResolveOriginBySession(mr.SessionID)
-	if err != nil {
-		return "", err
-	}
-	if live {
-		if name := g.nameOf(o); name != "" {
-			return name, nil
-		}
-	}
-	return mr.TmuxSession, nil
 }

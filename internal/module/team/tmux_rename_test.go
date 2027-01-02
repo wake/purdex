@@ -156,20 +156,176 @@ func TestBusy_TheNoticeGoesForARenamedMember(t *testing.T) {
 	waitFor(t, func() bool { return len(f.busyNotices()) == 1 })
 }
 
-// A registry that cannot be read names no session: no verdict that cannot be undone is made on it.
-func TestSweep_AnUnreadableRegistryIsNoVerdictOnAMember(t *testing.T) {
+// What cannot be told is no verdict (a failed op cannot be undone): the op waits, and the name it had before is not asked about,
+// it may be another session's by now. At RelayBusyCapS the rule for no status stands, so a failure that lasts cannot hold the op.
+func TestSweep_AStatusThatCannotBeToldIsNoVerdictUntilTheCap(t *testing.T) {
+	boom := errors.New("tmux: server busy")
+	for name, c := range map[string]struct{ breakIt, mend func(f *fixture) }{
+		"the listing fails": {func(f *fixture) { f.tmux.SetListPanePlacementsError(boom) },
+			func(f *fixture) { f.tmux.SetListPanePlacementsError(nil) }},
+		"the generation cannot be read": {func(f *fixture) { f.tmux.SetPaneIdentityErr(boom) },
+			func(f *fixture) { f.tmux.SetPaneIdentityErr(nil) }},
+		"linked into several sessions": {func(f *fixture) { f.tmux.SetPaneAmbiguous("%0", true) },
+			func(f *fixture) { f.tmux.SetPaneAmbiguous("%0", false) }},
+		"the registry cannot be read": {func(f *fixture) { f.origins.setReadErr(true) },
+			func(f *fixture) { f.origins.setReadErr(false) }},
+		"renamed in tmux, no event since": {func(f *fixture) { f.rename("%0", "new-name", "newer-name") },
+			func(f *fixture) { f.usage.setStatus("newer-name", "running") }},
+	} {
+		for _, mended := range []bool{true, false} {
+			t.Run(name, func(t *testing.T) {
+				f := newFixture(t)
+				op := f.requestedMemberOp()
+				f.renamedMember("running")
+				f.usage.setStatus(memberTmux, "idle") // another session has the member's first name
+				if code, _, ae := f.seen(op.ID, "sid-m1"); code != 200 {
+					t.Fatalf("seen: %d %+v", code, ae)
+				}
+				c.breakIt(f)
+				for range 4 {
+					f.clock.Add(14 * minute)
+					f.sweepTimeouts()
+					if got := f.op(op.ID); got.State != team.RelayRequested {
+						t.Fatalf("before the cap: %s %s, want still requested", got.State, got.Reason)
+					}
+				}
+				want := team.RelayReasonMemberUnresponsive
+				if mended {
+					c.mend(f)
+					want = team.RelayReasonMemberBusyTimeout // its status is read again: a turn that ran to the cap
+				}
+				f.clock.Add(4 * minute)
+				f.sweepTimeouts()
+				if got := f.op(op.ID); got.State != team.RelayFailed || got.Reason != want {
+					t.Fatalf("at the cap: %s %s, want failed %s", got.State, got.Reason, want)
+				}
+			})
+		}
+	}
+}
+
+// A rename through the App moves the status to the new name; one that lands between the listing and the lookup is no "no status".
+func TestSweep_ARenameBetweenTheListingAndTheLookupIsNoVerdict(t *testing.T) {
 	f := newFixture(t)
 	op := f.requestedMemberOp()
 	f.renamedMember("waiting")
+	f.showIn("sid-m1", "_mem001", "new-name:@1.%0") // the registry has the current name: nothing else hints at a rename
 	f.clock.Add(minute)
-	f.origins.setReadErr(true)
+	f.usage.mu.Lock()
+	f.usage.onStatus = func() {
+		f.rename("%0", "new-name", "newest-name")
+		f.usage.mu.Lock()
+		delete(f.usage.status, "new-name")
+		f.usage.mu.Unlock()
+		f.usage.setStatus("newest-name", "waiting")
+	}
+	f.usage.mu.Unlock()
 	f.sweepTimeouts()
 	if got := f.op(op.ID); got.State != team.RelayRequested {
-		t.Fatalf("unreadable registry: %s %s, want still requested", got.State, got.Reason)
+		t.Fatalf("renamed during the sweep: %s %s, want still requested", got.State, got.Reason)
 	}
-	f.origins.setReadErr(false)
 	f.sweepTimeouts()
 	if got := f.op(op.ID); got.Reason != team.RelayReasonMemberBlocked {
-		t.Fatalf("readable again: %s %s", got.State, got.Reason)
+		t.Fatalf("the next sweep: %s %s, want %s", got.State, got.Reason, team.RelayReasonMemberBlocked)
+	}
+}
+
+// A sweep reads the registry once for all its members, and not at all when no member op is in requested.
+func TestSweep_ReadsTheRegistryOnceForItsMembers(t *testing.T) {
+	f := newFixture(t)
+	counts := func() (single, batch int) {
+		f.origins.mu.Lock()
+		defer f.origins.mu.Unlock()
+		return f.origins.singleCalls, f.origins.batchCalls
+	}
+	f.sweepTimeouts()
+	if s, b := counts(); s != 0 || b != 0 {
+		t.Fatalf("no op: %d single %d batch reads, want none", s, b)
+	}
+	f.requestedMemberOp()
+	s0, b0 := counts()
+	f.sweepTimeouts()
+	if s, b := counts(); s != s0 || b != b0+1 {
+		t.Fatalf("one sweep: %d single %d batch reads, want 0 and 1", s-s0, b-b0)
+	}
+}
+
+// busyAt15 is a renamed member 15 minutes into its turn, and its row.
+func (f *fixture) busyAt15() (team.RelayOp, memberRow) {
+	f.t.Helper()
+	op := f.requestedMemberOp()
+	f.renamedMember("running")
+	if code, _, ae := f.seen(op.ID, "sid-m1"); code != 200 {
+		f.t.Fatalf("seen: %d %+v", code, ae)
+	}
+	mr, _, _, _ := f.m.store.ActiveMemberInLiveTeam("sid-m1")
+	return f.op(op.ID), mr
+}
+
+func (f *fixture) noticeMarked(opID string) bool {
+	f.m.busyMu.Lock()
+	defer f.m.busyMu.Unlock()
+	_, ok := f.m.busyNoticed[opID]
+	return ok
+}
+
+func TestBusy_ATmuxThatCannotAnswerLeavesTheNoticeOwed(t *testing.T) {
+	f := newFixture(t)
+	op, mr := f.busyAt15()
+	f.tmux.SetListPanePlacementsError(errors.New("tmux: server busy"))
+	f.m.busyNoticeOnce(op, mr)
+	waitFor(t, func() bool { return !f.noticeMarked(op.ID) })
+	if n := len(f.busyNotices()); n != 0 {
+		t.Fatalf("%d notices while tmux did not answer", n)
+	}
+	f.tmux.SetListPanePlacementsError(nil)
+	f.m.busyNoticeOnce(op, mr)
+	waitFor(t, func() bool { return len(f.busyNotices()) == 1 })
+}
+
+// The op is read after the slow look at the status: a claim during that look drops the notice.
+func TestBusy_AClaimDuringTheStatusLookDropsTheNotice(t *testing.T) {
+	f := newFixture(t)
+	op, mr := f.busyAt15()
+	claimed := make(chan int, 1)
+	f.usage.mu.Lock()
+	f.usage.onStatus = func() {
+		code, _, _ := f.claim(op.ID, "sid-m1")
+		claimed <- code
+	}
+	f.usage.mu.Unlock()
+	f.m.busyNoticeOnce(op, mr)
+	if code := <-claimed; code != 200 {
+		t.Fatalf("claim: %d", code)
+	}
+	f.m.sweepWG.Wait()
+	if n := len(f.busyNotices()); n != 0 {
+		t.Fatalf("%d notices for an op claimed meanwhile", n)
+	}
+}
+
+// slowListing is a tmux whose pane listing never comes back; its other reads do.
+type slowListing struct {
+	tmuxOps
+}
+
+func (s *slowListing) ListPanePlacements(ctx context.Context) (map[string]tmux.PanePlacement, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (s *slowListing) PaneIdentity(ctx context.Context, target, option string) (tmux.PaneIdentity, error) {
+	if err := ctx.Err(); err != nil {
+		return tmux.PaneIdentity{}, err
+	}
+	return s.tmuxOps.PaneIdentity(ctx, target, option)
+}
+
+// A listing that hangs leaves time to read the generation: the seat keeps both the registry's name and its tmux_instance.
+func TestRoster_AHangingListingDoesNotCostTheGeneration(t *testing.T) {
+	f := renamedSeats(t)
+	f.m.tmux = &slowListing{tmuxOps: f.m.tmux}
+	if got := f.getRoster().Teams[0].Lead; got.TmuxSession != "old-lead" || got.TmuxInstance == "" {
+		t.Fatalf("lead = %q instance %q, want old-lead with its generation", got.TmuxSession, got.TmuxInstance)
 	}
 }

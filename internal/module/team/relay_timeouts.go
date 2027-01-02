@@ -24,6 +24,8 @@ import (
 //     rule stands: member_unresponsive RelayStallTimeoutS after seen_at.
 //   - Never seen: member_unseen (member_blocked when the agent says it is waiting on a prompt), so the lead can tell a
 //     mod that never answered from one that was busy.
+//   - When it cannot be told whether the member has a status (tmux or the registry does not answer, a rename the agent
+//     module has not heard of; #4704) nothing is judged, until RelayBusyCapS after the op entered requested or was seen.
 //   - A stall: an op past claimed with no state change for RelayStallTimeoutS is looked at in the pane's frame first
 //     (a /clear nobody reported, a member that is gone); if it is still not terminal it fails: member_unresponsive for a
 //     member op, handoff_incomplete for a self op (coordinator decision 4).
@@ -40,22 +42,27 @@ func (m *Module) sweepRelayTimeouts() {
 		return
 	}
 	m.pruneBusyMarks(ops)
-	ctx, cancel := context.WithTimeout(context.Background(), originProbeTimeout) // one budget for the names of every member of the sweep
+	var waiting []string
+	for _, op := range ops {
+		if op.Kind == team.RelayKindMember && op.State == team.RelayRequested {
+			waiting = append(waiting, op.SessionID)
+		}
+	}
+	statuses, cancel := m.memberStatusesOf(waiting)
 	defer cancel()
-	gen := &generationMemo{m: m, ctx: ctx}
 	for _, op := range ops {
 		if m.stopping() {
 			return
 		}
-		m.judgeRelayTimeout(op, now, gen)
+		m.judgeRelayTimeout(op, now, statuses)
 	}
 }
 
-func (m *Module) judgeRelayTimeout(op team.RelayOp, now int64, gen *generationMemo) {
+func (m *Module) judgeRelayTimeout(op team.RelayOp, now int64, statuses *memberStatuses) {
 	claimMs, stallMs := int64(team.RelayClaimTimeoutS)*1000, int64(team.RelayStallTimeoutS)*1000
 	switch {
 	case op.Kind == team.RelayKindMember && op.State == team.RelayRequested:
-		m.judgeMemberRequested(op, now, claimMs, stallMs, gen)
+		m.judgeMemberRequested(op, now, claimMs, stallMs, statuses)
 	case op.State == team.RelayCleared:
 		if now < op.UpdatedAt+stallMs {
 			return
@@ -102,11 +109,14 @@ func (m *Module) judgeRelayTimeout(op team.RelayOp, now int64, gen *generationMe
 }
 
 // judgeMemberRequested is the rule for a member op in requested (see the list at the top of the file).
-func (m *Module) judgeMemberRequested(op team.RelayOp, now, claimMs, stallMs int64, gen *generationMemo) {
-	mr, status, known, err := m.memberAgentStatus(op, gen)
+func (m *Module) judgeMemberRequested(op team.RelayOp, now, claimMs, stallMs int64, statuses *memberStatuses) {
+	mr, status, known, sure, err := m.memberAgentStatus(op, statuses)
 	if err != nil {
 		m.logf("[team] relay timeout of op %s skipped: %v", op.ID, err) // one unreadable sweep is no verdict on a failure that cannot be undone
 		return
+	}
+	if !sure && now < max(op.UpdatedAt, op.SeenAt)+int64(team.RelayBusyCapS)*1000 {
+		return // a status that cannot be told is no verdict, but it holds the op no longer than a member in its turn would
 	}
 	if op.SeenAt == 0 {
 		if now >= op.UpdatedAt+claimMs {
@@ -142,26 +152,22 @@ func (m *Module) judgeMemberRequested(op team.RelayOp, now, claimMs, stallMs int
 }
 
 // memberAgentStatus reads the member's agent status; known is false when there is no reading or the
-// session is no active member of a live team (then the old rule applies). A store or registry error is returned, not folded into
-// "unknown": the caller must not judge on it. The agent module drops the reading of a cleared session, so a `clear` is
+// session is no active member of a live team (then the old rule applies). sure is false when it cannot be told whether there is one (memberStatuses.of). A store error is
+// returned, not folded into "unknown": the caller must not judge on it. The agent module drops the reading of a cleared session, so a `clear` is
 // "unknown" too.
-func (m *Module) memberAgentStatus(op team.RelayOp, gen *generationMemo) (mr memberRow, status string, known bool, err error) {
+func (m *Module) memberAgentStatus(op team.RelayOp, statuses *memberStatuses) (mr memberRow, status string, known, sure bool, err error) {
 	if m.status == nil {
-		return memberRow{}, "", false, nil
+		return memberRow{}, "", false, true, nil
 	}
 	mr, _, ok, err := m.store.ActiveMemberInLiveTeam(op.SessionID)
 	if err != nil {
-		return memberRow{}, "", false, err
+		return memberRow{}, "", false, false, err
 	}
 	if !ok {
-		return memberRow{}, "", false, nil
+		return memberRow{}, "", false, true, nil
 	}
-	name, err := gen.statusNameOf(mr)
-	if err != nil {
-		return memberRow{}, "", false, err
-	}
-	status, known = m.status.AgentStatus(name)
-	return mr, status, known, nil
+	status, known, sure = statuses.of(mr)
+	return mr, status, known, sure, nil
 }
 
 // idleSinceOf is when this daemon first saw the op's member idle (now on the first look). In memory: after a restart the
@@ -217,9 +223,23 @@ func (m *Module) busyNoticeOnce(op team.RelayOp, mr memberRow) {
 		if !ok || t.EndedAt != 0 {
 			return // no live team to tell: the mark stays, there is nothing to retry
 		}
-		// This goroutine runs after the sweep judged: the member may have claimed, or its turn may have ended, since.
+		if m.status == nil {
+			return
+		}
+		// This goroutine runs after the sweep judged: the member's turn may have ended, or it may have claimed, since.
 		// A notice that would be false is dropped and its mark stays (it is not retried).
-		cur, ok, err := m.store.GetRelayOp(op.ID)
+		statuses, cancel := m.memberStatusesOf([]string{mr.SessionID})
+		defer cancel()
+		status, known, sure := statuses.of(mr)
+		if !sure {
+			undo()
+			return
+		}
+		if !known || (status != agentRunning && status != agentWaiting) {
+			return
+		}
+		address, _ := m.memberNoticeName(mr)
+		cur, ok, err := m.store.GetRelayOp(op.ID) // last: the reads above can take seconds
 		if err != nil {
 			m.logf("[team] busy notice of op %s: %v", op.ID, err)
 			undo()
@@ -228,21 +248,6 @@ func (m *Module) busyNoticeOnce(op team.RelayOp, mr memberRow) {
 		if !ok || cur.State != team.RelayRequested {
 			return
 		}
-		if m.status == nil {
-			return
-		}
-		ctx, cancel := context.WithTimeout(m.stopCtx, originProbeTimeout)
-		defer cancel()
-		name, err := (&generationMemo{m: m, ctx: ctx}).statusNameOf(mr)
-		if err != nil {
-			m.logf("[team] busy notice of op %s: %v", op.ID, err)
-			undo()
-			return
-		}
-		if status, known := m.status.AgentStatus(name); !known || (status != agentRunning && status != agentWaiting) {
-			return
-		}
-		address, _ := m.memberNoticeName(mr)
 		if !m.noticeToLead(mr, t, fmt.Sprintf(team.RelayBusyNoticeFmt, address, strings.TrimPrefix(mr.Ref, "_")), "busy notice") {
 			undo()
 		}
