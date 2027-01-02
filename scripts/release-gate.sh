@@ -169,12 +169,14 @@ for t in $tasks; do
 		failed=$((failed + 1))
 		continue
 	fi
-	row=$(jq -r -s '.[0] | [(.exit // "-" | tostring), (.host // "-"), (.id // "-"), (if .cache_hit then "cache" else "ran" end), ((.duration_s // 0) | floor | tostring)] | join(" ")' "$work/$t.json")
+	# always five words: a cancelled job has "host": "" and "exit": null, and an empty word would leave $5 unset (#4724)
+	row=$(jq -r -s 'def word: if . == null or . == "" then "-" else tostring[0:40] | gsub("[[:space:][:cntrl:]*?\\[]+"; "_") end;
+		.[0] | [(.exit | word), (.host | word), (.id | word), (if .cache_hit then "cache" else "ran" end), (.duration_s // 0 | if type == "number" then floor else "-" end | word)] | join(" ")' "$work/$t.json")
 	# shellcheck disable=SC2086
 	set -- $row
 	# a pass is pdx's exit 0 AND a report that says so: this task, succeeded, exit 0, with a job id and a host (a report of another task, a
 	# failed one, an empty one or a half one is not what a green gate may rest on)
-	if [ "$rc" = 0 ] && ! jq -s -e --arg t "$t" '.[0] | .task == $t and .state == "succeeded" and .exit == 0 and (.id | type == "string" and length > 0) and (.host | type == "string" and length > 0)' "$work/$t.json" >/dev/null 2>&1; then
+	if [ "$rc" = 0 ] && ! jq -s -e --arg t "$t" '.[0] | .task == $t and .state == "succeeded" and .exit == 0 and (.id | type == "string" and test("[[:graph:]]")) and (.host | type == "string" and test("[[:graph:]]"))' "$work/$t.json" >/dev/null 2>&1; then
 		printf '%-20s %-8s %-4s %-8s %-28s %-6s %s\n' "$t" FAIL "$1" "$2" "$3" "$4" "report is not a success of $t"
 		failed=$((failed + 1))
 	elif [ "$rc" = 0 ]; then
