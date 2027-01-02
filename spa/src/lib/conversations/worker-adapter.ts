@@ -41,7 +41,7 @@ const STALE_LEASE = new Set(['lease_expired', 'lease_mismatch', 'lease_required'
 
 /**
  * Nexen's answer is a refusal with its code. A request that got NO answer (the connection dropped, it timed out) may have run: `network`, which the
- * queue leaves `maybe` — the person confirms before it is sent again, since Nexen would take it twice.
+ * queue leaves `maybe`. Sent again it keeps its `client_msg_id`, so Nexen does not take it twice.
  */
 function outcomeOf(e: unknown, lease: WorkerLease | undefined): SendOutcome {
   if (!(e instanceof NexApiError) || e.code === 'network') return { kind: 'network' }
@@ -49,12 +49,32 @@ function outcomeOf(e: unknown, lease: WorkerLease | undefined): SendOutcome {
   return { kind: 'rejected', status: e.status, code: e.code }
 }
 
-/** A request with no answer for this long is let go (its message is `maybe`), so one hung request cannot hold every message behind it. */
-function within<T>(p: Promise<T>): Promise<T> {
+/** A failure before the message request went out: refused for certain, whatever it was. */
+function unsentOf(e: unknown, lease: WorkerLease): SendOutcome {
+  if (e === TIMED_OUT) return { kind: 'rejected', status: 0, code: 'lease_timeout', unsent: true }
+  const o = outcomeOf(e, lease)
+  return o.kind === 'rejected' ? { ...o, unsent: true } : { kind: 'rejected', status: 0, code: 'network', unsent: true }
+}
+
+const TIMED_OUT = new Error('timeout')
+
+/**
+ * A request with no answer for this long is let go, so one hung request cannot hold every message behind it. `signal` aborts then: what has not
+ * gone out by now (still waiting for the lease) must not go out later.
+ */
+function within<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const ac = new AbortController()
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timeout')), SUBMIT_TIMEOUT_MS)
-    p.then((v) => { clearTimeout(timer); resolve(v) }, (e) => { clearTimeout(timer); reject(e) })
+    const timer = setTimeout(() => { ac.abort(); reject(TIMED_OUT) }, SUBMIT_TIMEOUT_MS)
+    run(ac.signal).then(resolve, reject).finally(() => clearTimeout(timer))
   })
+}
+
+/** The lease, unless the wait for it is already given up on. */
+async function leaseBefore(lease: WorkerLease, signal: AbortSignal): Promise<string> {
+  const id = await lease.ensureLease()
+  signal.throwIfAborted()
+  return id
 }
 
 /** How a worker's message comes back in the transcript: whenever Nexen hands it to the worker (a busy worker's queue holds it for the turn), as `user` or `queued`. */
@@ -69,21 +89,28 @@ export function workerAdapter(hostId: string, executionId: string): DeckAdapter 
     recall: true, // the 3 s undo window is the App's: Up and Undo bring it back
     port: () => ({
       echo: ECHO,
-      async submit(text) {
+      replays: true,
+      async submit(text, clientMsgId) {
         const lease = leaseOf(draftKey)
-        if (!lease) return { kind: 'rejected', status: 0, code: 'pane_closed' }
+        if (!lease) return { kind: 'rejected', status: 0, code: 'pane_closed', unsent: true }
+        let posted = false
         try {
-          await within((async () => sendMessage(hostId, executionId, await lease.ensureLease(), text))())
+          const { delivery } = await within(async (signal) => {
+            const leaseId = await leaseBefore(lease, signal)
+            posted = true
+            return sendMessage(hostId, executionId, leaseId, text, clientMsgId, signal)
+          })
+          if (delivery === 'stalled' || delivery === 'failed_to_launch') return { kind: 'rejected', status: 200, code: delivery }
           return { kind: 'accepted' }
         } catch (e) {
-          return outcomeOf(e, lease)
+          return posted ? outcomeOf(e, lease) : unsentOf(e, lease)
         }
       },
       async interrupt() {
         const lease = leaseOf(draftKey)
         if (!lease) return { kind: 'rejected', status: 0, code: 'pane_closed' }
         try {
-          await within((async () => interruptExecution(hostId, executionId, await lease.ensureLease()))())
+          await within(async (signal) => interruptExecution(hostId, executionId, await leaseBefore(lease, signal)))
           return { kind: 'accepted' }
         } catch (e) {
           return outcomeOf(e, lease)

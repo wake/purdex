@@ -375,7 +375,8 @@ export interface AttachControlResponse {
 
 export interface SendResponse {
   turn_id: string
-  delivery: 'delivered' | 'queued' | 'steered'
+  /** `stalled` / `failed_to_launch`: only for a `client_msg_id` sent again, whose turn did not run and never will. */
+  delivery: 'delivered' | 'queued' | 'steered' | 'stalled' | 'failed_to_launch'
   /** With `steered`: the running turn that took the message, and what became of it. */
   into_turn_id?: string
   steer_outcome?: string

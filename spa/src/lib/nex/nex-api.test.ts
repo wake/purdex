@@ -112,13 +112,13 @@ describe('nex-api', () => {
     expect(JSON.parse(init.body)).toEqual({ mode: 'control' })
   })
 
-  it('sendMessage posts lease_id + text; releaseLease sends DELETE with lease_id', async () => {
+  it('sendMessage posts lease_id + text + client_msg_id; releaseLease sends DELETE with lease_id', async () => {
     testGlobal.fetch.mockResolvedValueOnce(json({ turn_id: 'trn_1', delivery: 'queued' }))
-    const r = await sendMessage(hostId, 'exc_1', 'ls_1', 'hello')
+    const r = await sendMessage(hostId, 'exc_1', 'ls_1', 'hello', 'cm1')
     expect(r.delivery).toBe('queued')
     let [url, init] = testGlobal.fetch.mock.calls[0]
     expect(url).toBe('http://100.64.0.2:7860/api/nex/v1/executions/exc_1/messages')
-    expect(JSON.parse(init.body)).toEqual({ lease_id: 'ls_1', text: 'hello' })
+    expect(JSON.parse(init.body)).toEqual({ lease_id: 'ls_1', text: 'hello', client_msg_id: 'cm1' })
 
     testGlobal.fetch.mockResolvedValueOnce(new Response(null, { status: 204 }))
     await releaseLease(hostId, 'exc_1', 'ls_1')
@@ -189,9 +189,17 @@ describe('nex-api', () => {
     expect(testGlobal.fetch).not.toHaveBeenCalled()
   })
 
+  it('sendMessage hands its abort signal to fetch', async () => {
+    testGlobal.fetch.mockResolvedValueOnce(json({ turn_id: 'trn_1', delivery: 'queued' }))
+    const ac = new AbortController()
+    await sendMessage(hostId, 'exc_1', 'ls_1', 'hello', 'cm1', ac.signal)
+    ac.abort()
+    expect(testGlobal.fetch.mock.calls[0][1].signal?.aborted).toBe(true)
+  })
+
   it('wraps a network failure (fetch rejection) as NexApiError(0, "network", message)', async () => {
     testGlobal.fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'))
-    const err = await sendMessage(hostId, 'exc_1', 'ls_1', 'hello').catch((e) => e)
+    const err = await sendMessage(hostId, 'exc_1', 'ls_1', 'hello', 'cm1').catch((e) => e)
     expect(err).toBeInstanceOf(NexApiError)
     expect(err).toMatchObject({ code: 'network', status: 0, message: 'Failed to fetch' })
   })
