@@ -159,8 +159,8 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 					ids = append(ids, row.ClientMsgID)
 				}
 			}
+			m.taken.put(again.SessionID, named, tune.now()) // first: a look after recallIDs must find it (observeStages)
 			m.stages.recallIDs(again.SessionID, ids, tune.now())
-			m.taken.put(again.SessionID, named, tune.now())
 		}
 		writeTyped(w, status, a)
 	}

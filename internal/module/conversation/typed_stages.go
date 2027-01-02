@@ -103,8 +103,10 @@ func (m *Module) observeStages(sid string, entry *convfeed.Entry) {
 	if m.afterStageRead != nil {
 		m.afterStageRead()
 	}
-	h := entry.Header()
-	m.stages.observe(sid, h.Queued, queueCut(h), items, m.tuning().now())
+	h, now := entry.Header(), m.tuning().now()
+	// The very queue a recall just took was found whole by it (#4629): full, but missing nothing.
+	cut := queueCut(h) && (h.HiddenQueued > 0 || !m.taken.unchanged(sid, h.Queued, now))
+	m.stages.observe(sid, h.Queued, cut, items, now)
 	m.stages.markSeen(sid, rev, seq)
 }
 

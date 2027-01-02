@@ -81,10 +81,21 @@ func (t *recallTaken) pending(sid string, queue []ccnorm.Queued, now time.Time) 
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return slices.ContainsFunc(t.m[sid], func(s takenSet) bool {
-		return now.Before(s.until) && slices.ContainsFunc(queue, func(q ccnorm.Queued) bool {
-			return slices.ContainsFunc(s.rows, func(r recalledRow) bool { return r.At == q.At && r.Text == trimQueued(q.Text) })
-		})
+		return now.Before(s.until) && slices.ContainsFunc(queue, s.has)
 	})
+}
+
+// unchanged reports that the queue holds no row but those a recall took from sid within recallTakenTTL: nothing was queued since.
+func (t *recallTaken) unchanged(sid string, queue []ccnorm.Queued, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.ContainsFunc(t.m[sid], func(s takenSet) bool {
+		return now.Before(s.until) && !slices.ContainsFunc(queue, func(q ccnorm.Queued) bool { return !s.has(q) })
+	})
+}
+
+func (s takenSet) has(q ccnorm.Queued) bool {
+	return slices.ContainsFunc(s.rows, func(r recalledRow) bool { return r.At == q.At && r.Text == trimQueued(q.Text) })
 }
 
 // put adds one recall's rows and drops every session's expired ones.
