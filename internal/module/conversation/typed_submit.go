@@ -23,7 +23,7 @@ type sessionSubmitRequest struct {
 	Text                 string `json:"text"`
 	ClientMsgID          string `json:"client_msg_id"`
 	ExpectedTmuxInstance string `json:"expected_tmux_instance"`
-	// Optional: the conversation the caller means. A pane that shows another one now is refused (owner_changed), nothing typed.
+	// Optional: the conversation the caller means, wherever it runs in the tmux session; gone is owner_changed, nothing typed.
 	ExpectedSessionID string `json:"expected_session_id"`
 	// ExpectedInput (reset only): the composer text the App showed; the composer is replaced only if it holds exactly this.
 	ExpectedInput string `json:"expected_input"`
@@ -96,13 +96,8 @@ func (m *Module) sessionSubmit(w http.ResponseWriter, r *http.Request, reset boo
 		refuse(w, http.StatusConflict, "generation")
 		return
 	}
-	owner, ok := m.resolveClaudeOwner(w, r, td, scode)
+	owner, ok := m.resolveClaudeOwner(w, r, td, scode, in.ExpectedSessionID)
 	if !ok {
-		return
-	}
-	// Once is enough: the owner is compared with itself again under the locks below.
-	if in.ExpectedSessionID != "" && in.ExpectedSessionID != owner.SessionID {
-		refuse(w, http.StatusConflict, "owner_changed")
 		return
 	}
 	// From here the message is followed (stage received); the handler's answer decides its last stage. A replay answered under
@@ -129,7 +124,7 @@ func (m *Module) sessionSubmit(w http.ResponseWriter, r *http.Request, reset boo
 		replayed = true
 		return
 	}
-	again, ok := m.resolveClaudeOwner(w, r, td, scode)
+	again, ok := m.resolveClaudeOwner(w, r, td, scode, in.ExpectedSessionID)
 	if !ok {
 		return
 	}

@@ -9,7 +9,7 @@ daemon 送鍵前，用「整個 tmux session 裡最近一次回報 hook 的 Clau
 | A、B 在兩個 pane，App 顯示 A，B 比較新 | 一般送出不指名 → **文字打進 B**。收回 → 收的是 B 的佇列。立即送出指名 A → `owner_changed`，A 明明可以送 |
 | A、B 在同一個 pane（Ctrl-Z 暫停 A 再開 B） | 依 hook 新舊選，不看誰在前景。有 mod 時不會誤送（下面），沒有 mod 時會打進前景的程式 |
 
-**有 mod 時為什麼不會誤送**：填字後按 Enter、收回、立即送出，都在按鍵前（Enter 前最多 600 毫秒）向選定對話的 mod 讀過輸入框。不在前景的 TUI 會被系統暫停（背景行程讀寫終端機設定會收到 `SIGTTIN`／`SIGTTOU`），暫停的行程不會回答，所以一個鍵都不按。
+**有 mod 時為什麼不會誤送**：填字後按 Enter、收回、立即送出，都在按鍵前（Enter 前最多 600 毫秒）向選定對話的 mod 讀過輸入框。不在前景的 TUI 會被系統暫停（背景行程讀寫終端機設定會收到 `SIGTTIN`／`SIGTTOU`），暫停的行程不會回答，所以一個鍵都不按。量過（Claude Code 2.1.358，私有 tmux，zsh）：Ctrl-Z 之後下 `bg`，它被叫醒後馬上又停住（shell 印 `suspended (tty output)`；0.25 秒一次取樣 60 次，`stat` 都是 `T`、`tpgid` 都是 shell 的、畫面沒有再變）。
 
 **沒有 mod 時**（`keysSubmit`）：燈號閒置、10 秒沒看到 mod 就盲打文字再按 Enter。被暫停的 Claude 剛好符合這兩個條件，所以**只有一個 Claude 也會中**：暫停 A 超過 10 秒、前景是 shell 時，從 App 送出會把文字打進 shell 並按 Enter。這是讀程式推得的，沒有重現。
 
@@ -19,14 +19,14 @@ daemon 送鍵前，用「整個 tmux session 裡最近一次回報 hook 的 Clau
 
 1. **指名**（請求帶 `expected_session_id`）：在這個 tmux session 裡「已確認的擁有者」中找這個對話。找到就是它，不管誰比較新。找不到 → `owner_changed`，不打任何字。
 2. **不指名**：照今天選最近回報的那個。舊的 App 不變。
-3. **盲打前查前景**：`keysSubmit` 打字之前，選定的 Claude 必須在終端機前景，不論 pane 裡有幾個 agent、有沒有指名。不在 → 新代碼 `not_in_front`，不打任何字。查不出來 → `owner_lookup_failed`（503）。有 mod 的路徑不查，不多花時間。
+3. **盲打前查前景**：`keysSubmit` 打字之前，選定的 Claude 必須在終端機前景，不論 pane 裡有幾個 agent、有沒有指名。不在 → 新代碼 `not_in_front`，不打任何字。查不出來 → `owner_lookup_failed`（503）。有 mod 的路徑不查，不多花時間。文字打完、按 Enter 之前再查一次：不在或查不出來 → 不按 Enter，回 `text_left_in_terminal`（文字已經打出去了）。
 4. 三條路徑（`/submit` 與 `/submit-reset`、`/send-now`、`/recall`）用同一套。`/recall` 新增可省略的 `expected_session_id`，格式不對 → 400 `bad_expected_session_id`。
 
 不採用 issue 提的「同一個 pane 有第二個 Claude 就拒絕」：暫停 A、在 B 裡工作時，送給 B 今天是通的，那樣會擋掉；而有 mod 時本來就不會誤送。
 
 ## 3. 鎖與再核對
 
-順序不變：先找擁有者 → 取 pane 鎖、session 鎖 → **在鎖內用同一條規則再找一次** → `SessionID` 與 `TmuxPaneID` 必須和第一次相同，否則 `owner_changed` → `paneIsUnique`（不變）→ 其餘檢查。盲打的前景檢查也在鎖內，緊接在打字之前。
+順序不變：先找擁有者 → 取 pane 鎖、session 鎖 → **在鎖內用同一條規則再找一次** → `SessionID` 與 `TmuxPaneID` 必須和第一次相同，否則 `owner_changed` → `paneIsUnique`（不變）→ 其餘檢查。盲打的前景檢查也在鎖內，在登記這個 id 與最後一次讀燈號、mod 之前：查詢要花時間，燈號與 mod 要用查完之後的；還沒登記就拒絕，同一個 id 可以再送。
 
 - 指名時兩次都找同一個對話，所以等鎖期間 B 回報 hook 不會讓請求失敗。不指名時照今天，換了人就拒絕。
 - 鎖的對象是指名那個的 pane 與 session，和今天一樣只由擁有者決定。
@@ -34,7 +34,7 @@ daemon 送鍵前，用「整個 tmux session 裡最近一次回報 hook 的 Clau
 
 ## 4. 怎麼知道誰在前景
 
-`ps -o pgid=,tpgid= -p <pid>`，pid 是選定擁有者的行程（`PaneOwner.PID`）。`pgid == tpgid` 就是終端機的前景行程群組，tty 的輸入只給它。
+`ps -o pgid= -o tpgid= -p <pid>`（分開寫：POSIX 模式的 GNU `ps` 會把逗號後面當成欄名），pid 是選定擁有者的行程（`PaneOwner.PID`）。`pgid == tpgid` 就是終端機的前景行程群組，tty 的輸入只給它。
 
 量過：私有 tmux 裡暫停一個 `sleep` 再開另一個，暫停的 `pgid ≠ tpgid`（狀態 `T`），前景的相等（`S+`）；真的 Claude Code（2.1.358，私有 tmux）在前景時 `pgid == tpgid`（`S+`），按 Ctrl-Z 之後整個行程暫停（`T`），`tpgid` 變成 shell 的。Linux 的 `ps` 有相同欄位。
 

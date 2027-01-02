@@ -66,13 +66,8 @@ func (m *Module) handleSessionSendNow(w http.ResponseWriter, r *http.Request) {
 	if m.sendNows.replay(w, key, tune.now()) { // before the owner is resolved, like recall
 		return
 	}
-	owner, ok := m.resolveClaudeOwner(w, r, td, scode)
+	owner, ok := m.resolveClaudeOwner(w, r, td, scode, in.ExpectedSessionID)
 	if !ok {
-		return
-	}
-	// Once is enough: the owner is compared with itself again under the locks below.
-	if in.ExpectedSessionID != "" && in.ExpectedSessionID != owner.SessionID {
-		refuse(w, http.StatusConflict, "owner_changed")
 		return
 	}
 	release, ok := m.lockPaneAndSession(r.Context(), owner.TmuxPaneID, owner.SessionID, tune.lockWait)
@@ -84,7 +79,7 @@ func (m *Module) handleSessionSendNow(w http.ResponseWriter, r *http.Request) {
 	if m.sendNows.replay(w, key, tune.now()) { // a concurrent request with this id may have finished meanwhile
 		return
 	}
-	again, ok := m.resolveClaudeOwner(w, r, td, scode)
+	again, ok := m.resolveClaudeOwner(w, r, td, scode, in.ExpectedSessionID)
 	if !ok {
 		return
 	}

@@ -29,6 +29,8 @@ import (
 type recallRequest struct {
 	ClientMsgID          string `json:"client_msg_id"`
 	ExpectedTmuxInstance string `json:"expected_tmux_instance"`
+	// Optional: the conversation the caller means, as on /submit.
+	ExpectedSessionID string `json:"expected_session_id"`
 }
 
 func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
@@ -49,6 +51,9 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 	case !tmux.ValidInstance(in.ExpectedTmuxInstance):
 		fail(w, http.StatusBadRequest, "bad_expected_tmux_instance")
 		return
+	case in.ExpectedSessionID != "" && !sessionIDRe.MatchString(in.ExpectedSessionID):
+		fail(w, http.StatusBadRequest, "bad_expected_session_id")
+		return
 	}
 	tune := m.tuning()
 	scode := r.PathValue("code")
@@ -68,7 +73,7 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 	if m.recalls.replay(w, key, tune.now()) { // before the owner is resolved: a text already taken out must reach the client
 		return
 	}
-	owner, ok := m.resolveClaudeOwner(w, r, td, scode)
+	owner, ok := m.resolveClaudeOwner(w, r, td, scode, in.ExpectedSessionID)
 	if !ok {
 		return
 	}
@@ -81,7 +86,7 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 	if m.recalls.replay(w, key, tune.now()) { // a concurrent request with this id may have finished meanwhile
 		return
 	}
-	again, ok := m.resolveClaudeOwner(w, r, td, scode)
+	again, ok := m.resolveClaudeOwner(w, r, td, scode, in.ExpectedSessionID)
 	if !ok {
 		return
 	}
