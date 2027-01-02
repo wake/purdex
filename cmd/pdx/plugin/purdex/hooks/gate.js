@@ -344,6 +344,10 @@ const pdxTest = (cfg, c, a) => {
   return sq(cfg.bin) + ' test' + envFlags(a.queued === true ? [] : c.env) + ' ' + word(a.task) + (args.length ? (args.some((x) => x.startsWith('-')) ? ' -- ' : ' ') + args.map(word).join(' ') : '')
 }
 
+// queuedNote names what the call sets for commands that now go to the queue, where it does not arrive. Names only, never a value.
+const queuedNote = (names) => 'Purdex mod：排隊的工作拿不到這次呼叫設定的環境變數：' + names.join('、') + '。需要它們時，先看能不能縮到在本機跑的 task（例如單一套件或單一檔案），直接打就會帶上；' +
+  '不能縮就改打 ' + names.map((n) => n + '=… ').join('') + 'pdx test --adhoc' + envFlags(names) + ' -- <指令>（占 heavy 名額，只在本機跑）。'
+
 // planEntry is what the entry makes of a call: { deny } to refuse it, or { command, background, notes } (notes only when nothing
 // is replaced), or null for nothing to do. The replacement is not made when it would change the permission verdict.
 async function planEntry($, e, cfg, wasBackground) {
@@ -389,6 +393,8 @@ async function planEntry($, e, cfg, wasBackground) {
     const [b2, a2] = await Promise.all([verdict($, e.command, false), verdict($, command, true)])
     if (b2 !== null && b2 === a2) background = true
   }
+  const lost = [...new Set(rewrites.filter((r) => r.a.queued === true).sort((x, y) => x.c.at - y.c.at).flatMap((r) => r.c.env))]
+  if (lost.length) notes.unshift(queuedNote(lost))
   const onlyAdhoc = rewrites.every((r) => r.adhoc)
   notes.unshift((onlyAdhoc
     ? 'Purdex mod 依這個 repo 的 .wwd/tasks.toml（[entry].mode = rewrite）把沒有對應 task 的測試／建置指令改成 pdx test --adhoc 執行（占用 heavy 名額，不是 task），實際執行的是：'
