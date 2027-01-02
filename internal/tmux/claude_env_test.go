@@ -102,7 +102,7 @@ func TestNewSessionCommand_ACleanSessionOnAServerThatHoldsASessionIdentity(t *te
 		t.Fatalf("start the polluted server: %v %s", err, out)
 	}
 	if out, _ := tm(nil, "show-environment", "-g"); !strings.Contains(out, "CLAUDE_CODE_SESSION_ID=leaked-session") {
-		t.Fatalf("precondition: the server's global environment should hold the leaked identity:\n%s", out)
+		t.Fatal("precondition: the server's global environment lacks the leaked CLAUDE_CODE_SESSION_ID")
 	}
 
 	file := filepath.Join(t.TempDir(), "env.txt")
@@ -131,7 +131,7 @@ func TestNewSessionCommand_ACleanSessionOnAServerThatHoldsASessionIdentity(t *te
 	}
 	// the old session is untouched, and the unset lasted: later sessions are clean too
 	if out, _ := tm(nil, "show-environment", "-g"); strings.Contains(out, "CLAUDE_CODE_SESSION_ID") {
-		t.Errorf("the server's global environment still holds the identity:\n%s", out)
+		t.Error("the server's global environment still holds CLAUDE_CODE_SESSION_ID")
 	}
 }
 

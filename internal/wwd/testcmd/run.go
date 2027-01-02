@@ -31,7 +31,7 @@ type Options struct {
 	Dir    string // the working directory
 	API    API
 	Gate   fastlane.Gater // runs a fast-lane command under a gate slot; nil disables the fast lane
-	Env    []string       // the caller's environment (the fast lane's command keeps it)
+	Env    []string       // the caller's environment (the fast lane's command keeps it, apart from secrets)
 	GitBin string
 	// Session names the caller's agent session for the job record (cmd/pdx reads it with gate.SessionFromEnv); may be empty.
 	Session string
@@ -86,6 +86,10 @@ func Run(ctx context.Context, o Options) int {
 			return interrupted(o, false)
 		}
 		return failPrepare(o, err)
+	}
+	if len(o.Args.Env) > 0 { // a queued job runs in the environment of its host's wwd: saying nothing would look like it arrived
+		fmt.Fprintln(o.Stderr, "pdx test: --env is for a run here (--adhoc, or a task of the local fast lane): a queued job never gets the caller's values; nothing was submitted")
+		return ExitUsage
 	}
 	if code, stop := checkPool(ctx, o, o.Args.Task, p.Body.Labels); stop {
 		return code
