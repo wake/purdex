@@ -36,7 +36,7 @@ codex 審過一輪（15 條，全部採納，2027-01-02）。這份寫 PR 1a、1
 
 **T3　不算成 session** `internal/peers/registry.go`
 - 在 `IsProxyProcess` 旁加 `IsSlashQueryProcess(info)`：argv 要有 T2 那組固定參數，一項不少。是的話 `continue`，不進 `entries` 也不進 `Diagnosis`。參數的組成放在兩邊都能 import 的地方，不寫兩份。
-- 測試：用那組參數的看不到；一般 worker、只差一項的照常看得到；行程已結束而檔案還在的算 dead。
+- 測試：用那組參數的看不到；整組都對上才略過；反例各一：一般的 `claude -p`、真的 worker 的參數、那組參數少一項，都照常看得到；行程已結束而檔案還在的算 dead。
 - `live.Info` 是 nil 時認不出來：確認正式路徑都有 `Info`，有例外就列出來處理。
 
 **T4　快取** `internal/slashcmds/cache.go`
