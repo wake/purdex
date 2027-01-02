@@ -479,8 +479,23 @@ test('a queued command that stands twice says its piece once', async ($, on) => 
   expect(noteOf(await bash($, 'A=1 make lint && A=2 make lint')).length).toBe(1)
 })
 
+// A $ that ends a quoted word is a $, not the beginning of a $'…'.
+const DOLLAR: [string, string][] = [
+  ["X_TOKEN=a go test ./x -run '^TestA$'", "X_TOKEN=a 'pdx' test --env X_TOKEN go-pkg ./x"],
+  ["grep -E 'foo$' f && X_TOKEN=a go test ./x", "grep -E 'foo$' f && X_TOKEN=a 'pdx' test --env X_TOKEN go-pkg ./x"],
+  [`echo "$'" && X_TOKEN=a go test ./x`, `echo "$'" && X_TOKEN=a 'pdx' test --env X_TOKEN go-pkg ./x`],
+]
+for (const [typed, ran] of DOLLAR) {
+  test(`a $ at the end of a quoted word: ${JSON.stringify(typed)}`, async ($, on) => {
+    const r = rig(on, entryAnswer({ 'go test ./x': GO_PKG, 'go test ./x -run ^TestA$': GO_PKG }), () => BASH_OK, ENTRY_ON)
+    await bash($, typed)
+    expect(r.ran[0].command).toBe(ran)
+  })
+}
+
 // What stands in backticks is read as words: a piece of a value could pass for a name. In $'…' a quote is read as closing one that it does not.
 for (const typed of ["export T=`printf %s 'fakepiece='` && make lint", 'T=`x fakepiece=1` make lint', "false && export T=1 && A=$'a\\''\nB=\\' make lint",
+  "# it's\nfalse && export T=1 && A=$'a\\''\nB=\\' make lint", // the quote of a comment would hide the $'
   "false && export T=1 && A=$\\\n'a\\''\nB=\\' make lint"]) {
   test(`a call whose quoting is not surely read names nothing: ${JSON.stringify(typed)}`, async ($, on) => {
     const r = rig(on, entryAnswer({ 'make lint': QUEUED_LINT, 'go test ./x': GO_PKG }), () => BASH_OK, ENTRY_ON)
