@@ -121,9 +121,6 @@ func (c *Client) get(ctx context.Context, jobID string, q url.Values) (io.ReadCl
 			return resp.Body, nil
 		}
 		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<10)) // drained, so that the connection is reused
-		if rerr != nil || len(body) == 4<<10 {
-			body = body[:bytes.LastIndexAny(body, " \t\r\n")+1] // it may end inside a URL, whose password nothing tells apart without the @
-		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 		switch {
@@ -152,6 +149,9 @@ func (c *Client) get(ctx context.Context, jobID string, q url.Values) (io.ReadCl
 				return nil, err
 			}
 			continue
+		}
+		if rerr != nil || len(body) == 4<<10 {
+			body = body[:bytes.LastIndexAny(body, " \t\r\n")+1] // it may end inside a URL, whose password nothing tells apart without the @
 		}
 		return nil, &OriginError{Status: resp.StatusCode, Body: redact.Text(strings.TrimSpace(string(body)))}
 	}

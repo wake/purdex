@@ -79,3 +79,15 @@ func TestTheWordAnOriginsAnswerBreaksOffInIsDropped(t *testing.T) {
 		})
 	}
 }
+
+// An answer that says what to do next is followed even when the connection broke right after it.
+func TestAWholeInstructionOfABrokenAnswerIsFollowed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "500")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte(`{"error":"have_unknown"}`))
+	}))
+	t.Cleanup(srv.Close)
+	_, err := NewClient(srv.URL, "t").Bundle(t.Context(), "j_1", wire.NewClaimID(), strings.Repeat("a1", 20))
+	assert.ErrorIs(t, err, ErrHaveUnknown)
+}
