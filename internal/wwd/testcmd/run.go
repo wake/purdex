@@ -31,7 +31,7 @@ type Options struct {
 	Dir    string // the working directory
 	API    API
 	Gate   fastlane.Gater // runs a fast-lane command under a gate slot; nil disables the fast lane
-	Env    []string       // the caller's environment (the fast lane's command keeps it)
+	Env    []string       // the caller's environment (the fast lane's command keeps it, apart from secrets)
 	GitBin string
 	// Session names the caller's agent session for the job record (cmd/pdx reads it with gate.SessionFromEnv); may be empty.
 	Session string

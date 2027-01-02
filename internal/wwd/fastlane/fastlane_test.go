@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -280,26 +281,93 @@ func TestAWwdThatCannotRecordStillRunsTheCommandUnrecorded(t *testing.T) {
 	}
 }
 
-func TestTaskFixedEnvIsSetOverTheCallersAndTheRestOfItStays(t *testing.T) {
+// The environments below are made up, and a failure names variables only, never their values.
+func envName(kv string) string {
+	name, _, _ := strings.Cut(kv, "=")
+	return name
+}
+
+func envNames(env []string) []string {
+	out := make([]string, len(env))
+	for i, kv := range env {
+		out[i] = envName(kv)
+	}
+	return out
+}
+
+// runEnv runs the one-file task with env list taskEnv for a caller whose environment is env.
+func runEnv(t *testing.T, taskEnv, env []string) (got []string, withheld []string) {
+	t.Helper()
 	tk := task(t, "one-file")
-	tk.Env = []string{"CI=1", "KEEP", "WWD_JOB=other", "PDX_GATE_DIR=/x", "FIXED=a=b"}
+	tk.Env = taskEnv
 	g := &fakeGate{}
-	res, err := Run(context.Background(), Request{Root: tree(t), Task: tk, Args: []string{"a.test.ts"}, Gate: g,
-		Env: []string{"PATH=/bin", "CI=0", "KEEP=yes", "SECRET=s"}})
+	res, err := Run(context.Background(), Request{Root: tree(t), Task: tk, Args: []string{"a.test.ts"}, Gate: g, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(res.Cleanup)
+	return g.calls[0].Env, res.Withheld
+}
+
+func TestTaskFixedEnvIsSetOverTheCallersAndTheRestOfItStays(t *testing.T) {
+	got, _ := runEnv(t, []string{"CI=1", "KEEP", "WWD_JOB=other", "PDX_GATE_DIR=/x", "FIXED=a=b"},
+		[]string{"PATH=/bin", "CI=0", "KEEP=yes", "SECRET=s", "GOFLAGS=-mod=mod"})
+	for _, want := range []string{"CI=1", "KEEP=yes", "GOFLAGS=-mod=mod", "PATH=/bin", "FIXED=a=b"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("env lacks the expected %s", envName(want))
+		}
+	}
+	for _, bad := range []string{"CI=0", "SECRET=s", "WWD_JOB=other", "PDX_GATE_DIR=/x"} {
+		if slices.Contains(got, bad) {
+			t.Errorf("env has the unwanted %s", envName(bad))
+		}
+	}
+}
+
+func TestSecretsOfTheCallerAreWithheldAndNamed(t *testing.T) {
+	// PDX_* is reserved: listing it in the manifest does not let it through
+	got, withheld := runEnv(t, []string{"PDX_TOKEN"},
+		[]string{"PATH=/bin", "Z_TOKEN=fake-do-not-leak", "FAKE_TOKEN=fake-do-not-leak", "GOFLAGS=-mod=mod", "PDX_TOKEN=fake-do-not-leak", "FAKE_TOKEN=fake-do-not-leak-2"})
+	for _, name := range []string{"FAKE_TOKEN", "Z_TOKEN", "PDX_TOKEN"} {
+		if slices.Contains(envNames(got), name) {
+			t.Errorf("env has the unwanted %s", name)
+		}
+	}
+	if !slices.Contains(got, "GOFLAGS=-mod=mod") {
+		t.Errorf("env lacks the expected GOFLAGS")
+	}
+	if want := []string{"FAKE_TOKEN", "PDX_TOKEN", "Z_TOKEN"}; !slices.Equal(withheld, want) {
+		t.Errorf("withheld = %v, want %v", envNames(withheld), want)
+	}
+}
+
+func TestATasksEnvListLetsASecretThrough(t *testing.T) {
+	for _, c := range []struct{ listed, want string }{
+		{"FAKE_TOKEN", "FAKE_TOKEN=fake-do-not-leak"},
+		{"FAKE_TOKEN=fixed", "FAKE_TOKEN=fixed"},
+	} {
+		got, withheld := runEnv(t, []string{c.listed}, []string{"PATH=/bin", "FAKE_TOKEN=fake-do-not-leak"})
+		if !slices.Contains(got, c.want) {
+			t.Errorf("env %q: env lacks the expected FAKE_TOKEN", c.listed)
+		}
+		if len(withheld) != 0 {
+			t.Errorf("env %q: withheld = %v, want none", c.listed, envNames(withheld))
+		}
+	}
+}
+
+// A real child process: it only says whether the variable is there.
+func TestTheDirectRunnersCommandDoesNotSeeAWithheldVariable(t *testing.T) {
+	res, err := Run(context.Background(), Request{Root: tree(t), Task: manifest.AdHocTask(), Gate: directNoTTY{},
+		Args: []string{"sh", "-c", `if [ -n "${FAKE_TOKEN+x}" ]; then echo present; else echo absent; fi`},
+		Env:  append(testEnv(), "FAKE_TOKEN=fake-do-not-leak")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer res.Cleanup()
-	got := strings.Join(g.calls[0].Env, "\n")
-	for _, want := range []string{"CI=1", "KEEP=yes", "SECRET=s", "PATH=/bin", "FIXED=a=b"} {
-		if !strings.Contains("\n"+got+"\n", "\n"+want+"\n") {
-			t.Errorf("env lacks %q:\n%s", want, got)
-		}
-	}
-	for _, bad := range []string{"CI=0", "WWD_JOB=other", "PDX_GATE_DIR=/x"} {
-		if strings.Contains("\n"+got+"\n", "\n"+bad+"\n") {
-			t.Errorf("env has %q:\n%s", bad, got)
-		}
+	b, _ := os.ReadFile(res.LogPath)
+	if res.State != wire.StateSucceeded || strings.TrimSpace(string(b)) != "absent" {
+		t.Fatalf("state %s, the command says FAKE_TOKEN is %q", res.State, strings.TrimSpace(string(b)))
 	}
 }
 
