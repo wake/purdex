@@ -21,6 +21,8 @@ codex 審過一輪（15 條，全部採納，2027-01-02）。這份寫 PR 1a、1
 
 ## PR 1a　daemon：清單
 
+實作後超過 800 行，拆成三張依序疊加：①T1 與兩份文件 ②T2、T3 ③T4、T5。
+
 **T1　分類規則** `internal/slashcmds/allow.go`、`testdata/slash/cases.json`
 - `Name(text) (name string, ok bool)`：先去掉開頭的空白（含 Unicode）與 ZWJ／ZWNJ，再套 `submit.go:68` 的 regex；`conversation` 改用它。
 - fixture 每筆 `{text, slash, name}`：路徑、換行、只有 `/`、中文、`/x:y`、全形空白、開頭空白、零寬字元夾在 `/` 前後與名稱中間、結尾反斜線、`!ls`、第二行才是指令。Go 與 `send-plan.test.ts` 都讀。兩邊結果不同就改 SPA 對齊 daemon。
@@ -29,15 +31,15 @@ codex 審過一輪（15 條，全部採納，2027-01-02）。這份寫 PR 1a、1
 - `Allowed(cmds []Command, where Where) []Command`：`Where` 是 `Terminal`、`Worker`。內建走允許清單，非內建放行，`PersonOnly` 先擋。名稱不符 `Name` 規則的略過。別名照樣回傳，只供搜尋；是 `PersonOnly` 的別名拿掉。
 
 **T2　問清單** `internal/slashcmds/query.go`
-- `Query(ctx, Options{Bin, Cwd, Sources, Env}) (Answer, error)`。argv 由一個函式組：`-p --input-format stream-json --output-format stream-json --verbose --setting-sources <s> --strict-mcp-config --settings {"disableAllHooks":true} --tools ""`。`--settings` 直接給 JSON 字串；動工時先用真的 CLI 確認可用（只送 `initialize`，開跑前告訴 lead）。不行就用 daemon 資料目錄裡的固定檔案。
+- `Query(ctx, Options{Bin, Cwd, Sources, Env}) (Answer, error)`。argv 由一個函式組：`-p --input-format stream-json --output-format stream-json --verbose --setting-sources <s> --strict-mcp-config --settings {"disableAllHooks":true} --tools ""`。`--settings` 直接給 JSON 字串（已用真的 CLI 確認：有回應、hook 沒有跑）。
 - 送 `initialize`，逐行讀到同一個 request_id 的 `control_response`。只解析 `commands`、`models` 的指定欄位。stdout 上限 4 MiB；stderr 丟掉，只記長度。錯誤訊息不含回應內容。
 - 收尾用標準函式庫的機制：`execstat.CommandContext` 加 `Setpgid`、`cmd.Cancel`（對自己的群組送 SIGKILL，走可替換的接縫）、`cmd.WaitDelay` 2 秒。`Cancel` 只在 `Wait` 回來之前會被呼叫，所以不會對已回收的群組送訊號；`WaitDelay` 保證後代拿著 stdout 也不會卡住。收到回應就關 stdin，2 秒內沒結束就取消 ctx。逾時、超量輸出、管線錯誤都走同一條：取消 → `Wait` → 回錯誤。
 - 測試用測試程式自己當假的 `claude`（re-exec）：argv、環境（daemon 的變數不在裡面）、先來別的 frame、沒有回應、中途結束、超大輸出、`account` 不出現在 `Answer` 與錯誤；另有一個真的行程案例：假 CLI 生一個拿著 stdout 的後代，驗總時限內返回。只對測試自己起的群組送訊號。
 
 **T3　不算成 session** `internal/peers/registry.go`
-- 在 `IsProxyProcess` 旁加 `IsSlashQueryProcess(info)`：argv 要有 T2 那組固定參數，一項不少。是的話 `continue`，不進 `entries` 也不進 `Diagnosis`。參數的組成放在兩邊都能 import 的地方，不寫兩份。
+- 在 `IsProxyProcess` 旁加 `IsSlashQueryProcess(info)`：argv 要有 T2 那組固定參數，一項不少。是的話 `continue`，不進 `entries` 也不進 `Diagnosis`。macOS 讀參數時會丟掉空字串，所以兩邊都先去掉空字串，再比對結尾整組相同。真的 CLI 不會改寫自己的參數（已量）。參數的組成放在兩邊都能 import 的地方，不寫兩份。
 - 測試：用那組參數的看不到；整組都對上才略過；反例各一：一般的 `claude -p`、真的 worker 的參數、那組參數少一項，都照常看得到；行程已結束而檔案還在的算 dead。
-- `live.Info` 是 nil 時認不出來：確認正式路徑都有 `Info`，有例外就列出來處理。
+- `live.Info` 是 nil 時認不出來：正式路徑只有資源取樣（`origin_resolver.go` 的 `processRoots`）沒有，它刻意不讀參數。不改，列為已知限制。
 
 **T4　快取** `internal/slashcmds/cache.go`
 - 鍵是（cwd, sources），10 分鐘，最多 64 筆，滿了丟最舊的。
@@ -46,7 +48,7 @@ codex 審過一輪（15 條，全部採納，2027-01-02）。這份寫 PR 1a、1
 - 時鐘可替換；並行測試帶 `-race`：第一個人取消、共用失敗、兩個鍵排隊、等到時限。
 
 **T5　端點** `internal/module/conversation/slash_commands.go`、`internal/module/nex/slash_context.go`、`cmd/pdx/device_scope.go`
-- nex 在 `ExecOwnerKey` 服務上多一個方法：`SlashContext(ctx, execID) (convfeed.SlashContext{Cwd, Profile}, bool, error)`，用 `getExecution` 讀資料列，`Profile` 是實際生效的那一個，provider 不是 claude 就回沒有。
+- nex 在 `ExecOwnerKey` 服務上多一個方法：`SlashContext(ctx, execID) (convfeed.SlashContext{Cwd, InheritsSettings, Confined}, bool, error)`，用 `getExecution` 讀資料列，由 nex 從資料列上生效的 profile 算出後兩項，provider 不是 claude 就回沒有。
 - `GET /api/slash-commands`：`session` 與 `execution` 恰好給一個，否則 400。session 走 `resolveClaudeOwner`。`confined` 直接回兩個空陣列。問不到 503 `commands_unavailable`。
 - 陣列一律不是 null。`models` 去掉 `overflow` 與 `default`。
 - `claude` 執行檔用 `nex.claude_bin` 設定，沒設就用 PATH。

@@ -63,7 +63,7 @@ GET /api/slash-commands?execution=<id>       worker
 - 不記 pid：起行程到記下之間、結束到移除之間都有空窗，pid 也會重用。認行程本身就沒有這些問題。
 - 不用 `entrypoint` 判斷：它是 `sdk-cli`，真的 worker 也是。
 - hook 已關，所以不會有 agent 狀態與通知。實測沒有留下對話紀錄檔，所以不進對話索引。
-- 做不到的：Claude Code 自己的 session 清單在那約 1 秒內仍看得到它。
+- 做不到的：Claude Code 自己的 session 清單在那約 1 秒內仍看得到它；主機資源取樣為了不多花成本而不讀行程參數，剛好在那時取樣就會把它算成一個 session。
 
 拿不到清單時（舊 daemon、逾時、503）：App 和現在一樣，斜線一律擋。
 
