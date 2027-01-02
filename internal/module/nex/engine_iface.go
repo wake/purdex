@@ -22,6 +22,7 @@ type nexService interface {
 	Archive(ctx context.Context, req execution.ArchiveRequest) error
 	Terminate(ctx context.Context, req execution.TerminateRequest) error
 	RenewLease(ctx context.Context, executionID, leaseID, principalID string) (store.Lease, error)
+	PeerMessage(ctx context.Context, req execution.PeerRequest) (execution.PeerResult, error)
 }
 
 // nexStore reads execution rows (one by id, or a cursor-paged List). Nexen has no Service.Get; the row
@@ -37,8 +38,14 @@ type nexTurns interface {
 	ExecutionsWithPendingTurns(ctx context.Context) ([]string, error)
 }
 
+// nexPeerTurns finds the turn a peer message opened, by the message's id.
+type nexPeerTurns interface {
+	PeerTurnByMsgID(ctx context.Context, execID, msgID string) (store.Turn, bool, error)
+}
+
 var (
-	_ nexTurns   = (*store.Store)(nil)
-	_ nexService = (*execution.Service)(nil)
-	_ nexStore   = (*store.Store)(nil)
+	_ nexTurns     = (*store.Store)(nil)
+	_ nexPeerTurns = (*store.Store)(nil)
+	_ nexService   = (*execution.Service)(nil)
+	_ nexStore     = (*store.Store)(nil)
 )

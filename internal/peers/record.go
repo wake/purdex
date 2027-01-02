@@ -16,6 +16,9 @@ const RowKindExecution = "execution"
 const (
 	ReasonMailboxDisabled = "mailbox_disabled"
 	ReasonMailboxNotWired = "mailbox_not_wired"
+	// ReasonMailboxLocalOnly: an execution takes peer messages from its own
+	// host only, whatever the row says to that host.
+	ReasonMailboxLocalOnly = "mailbox_local_only"
 )
 
 // SessionSummary is one tmux session as the daemon's inventory describes it.
@@ -114,7 +117,7 @@ type PeerRecord struct {
 	Cwd         string     `json:"cwd,omitempty"`
 	Agent       *AgentInfo `json:"agent"` // always present, null when none
 	Deliverable bool       `json:"deliverable"`
-	Reason      string     `json:"reason"` // always present: "" | no_agent | not_cc | inbox_dead | proxy | ambiguous | mailbox_disabled | mailbox_not_wired
+	Reason      string     `json:"reason"` // always present: "" | no_agent | not_cc | inbox_dead | proxy | ambiguous | mailbox_disabled | mailbox_not_wired | mailbox_local_only
 }
 
 // WireAddress renders r's from.address: the bare Ref, or "" when the row has

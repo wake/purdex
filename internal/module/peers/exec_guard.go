@@ -1,0 +1,32 @@
+package peers
+
+import (
+	"context"
+
+	"github.com/wake/purdex/internal/middleware"
+	ipeers "github.com/wake/purdex/internal/peers"
+)
+
+// ownEnvelope is this host's inventory as the request's principal may see it:
+// its team capabilities, and its executions only as far as it can reach them.
+func (m *Module) ownEnvelope(ctx context.Context, snap configSnapshot) ipeers.Envelope {
+	env := m.localEnvelope(ctx, snap.hostID, snap.alias)
+	p, known := middleware.PrincipalFrom(ctx)
+	env.Team = teamCapsFor(snap.hosts, p, known)
+	if !known || p.Kind != middleware.PrincipalAdmin {
+		env.Peers = peersForHost(env.Peers)
+	}
+	return env
+}
+
+// peersForHost marks the executions undeliverable: another host cannot reach
+// their mailbox yet (peer mailbox spec §5), and the daemon there would
+// otherwise post to the running turn's process.
+func peersForHost(rows []ipeers.PeerRecord) []ipeers.PeerRecord {
+	for i := range rows {
+		if r := &rows[i]; r.RowKind == ipeers.RowKindExecution && r.Reason != ipeers.ReasonMailboxDisabled {
+			r.Deliverable, r.Reason = false, ipeers.ReasonMailboxLocalOnly
+		}
+	}
+	return rows
+}

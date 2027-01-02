@@ -258,6 +258,9 @@ func findReplier(records []ipeers.PeerRecord, sock string) (ipeers.PeerRecord, s
 			return rec, "reply address is a peer-proxy helper"
 		case a.Type != "cc":
 			return rec, "reply address is not a Claude Code session"
+		case rec.RowKind == ipeers.RowKindExecution:
+			// Whatever the row says: a worker's reply does not go through a helper.
+			return rec, "replier is not deliverable: " + ipeers.ReasonMailboxLocalOnly
 		case !rec.Deliverable:
 			detail := "replier is not deliverable"
 			if rec.Reason != "" {

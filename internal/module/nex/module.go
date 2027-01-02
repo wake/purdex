@@ -36,10 +36,11 @@ type engine struct {
 	handler  http.Handler
 	shutdown func(context.Context) error
 	close    func() error
-	service  nexService // nil on a fake engine that never delegates
-	store    nexStore   // nil on a fake engine that never reads rows
-	turns    nexTurns   // nil on a fake engine whose callers are not stopped
-	bus      frameBus   // nil on a fake engine: no projector (projector.go)
+	service  nexService   // nil on a fake engine that never delegates
+	store    nexStore     // nil on a fake engine that never reads rows
+	turns    nexTurns     // nil on a fake engine whose callers are not stopped
+	peers    nexPeerTurns // nil on a fake engine that takes no peer message
+	bus      frameBus     // nil on a fake engine: no projector (projector.go)
 }
 
 // assembleFn builds an engine from the Options buildOptions produced. The
@@ -62,6 +63,7 @@ func realAssemble(ctx context.Context, opts nexen.Options) (engine, error) {
 		service:  sys.Service,
 		store:    sys.Store,
 		turns:    sys.Store,
+		peers:    sys.Store,
 		bus:      sys.Bus,
 	}, nil
 }

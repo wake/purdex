@@ -471,10 +471,7 @@ func (m *Module) handlePeers(w http.ResponseWriter, r *http.Request) {
 	snap := m.configSnapshot()
 
 	if scope != "all" {
-		env := m.localEnvelope(r.Context(), snap.hostID, snap.alias)
-		p, known := middleware.PrincipalFrom(r.Context())
-		env.Team = teamCapsFor(snap.hosts, p, known)
-		json.NewEncoder(w).Encode(env)
+		json.NewEncoder(w).Encode(m.ownEnvelope(r.Context(), snap))
 		return
 	}
 
