@@ -72,6 +72,15 @@ args = "none"
 [tasks.coverage]
 run  = "go test -coverpkg=fmt,./lib {packages}"
 args = "packages"
+[tasks.overlay]
+run  = "go test -overlay=ci/overlay.json {packages}"
+args = "packages"
+[tasks.modfile]
+run  = "go test -modfile ci/go.mod {packages}"
+args = "packages"
+[tasks.profile]
+run  = "go test -pgo ci/cpu.pprof {packages}"
+args = "packages"
 [tasks.here]
 run  = "go vet ."
 args = "none"
@@ -93,6 +102,9 @@ args = "none"
 		"go's own directory":         {root, filepath.Join(root, "internal"), []string{"go", "test", "-C", "fixtures/unit"}, ActionDeny},
 		"a file of go":               {root, filepath.Join(root, "internal"), []string{"go", "vet", "cases/smoke.go"}, ActionDeny},
 		"a path in a list":           {root, filepath.Join(root, "internal"), []string{"go", "test", "-coverpkg=fmt,./lib", "./foo"}, ActionDeny},
+		"an overlay":                 {root, filepath.Join(root, "internal"), []string{"go", "test", "-overlay=ci/overlay.json", "fmt"}, ActionDeny},
+		"another go.mod":             {root, filepath.Join(root, "internal"), []string{"go", "test", "-modfile", "ci/go.mod", "fmt"}, ActionDeny},
+		"a profile":                  {root, filepath.Join(root, "internal"), []string{"go", "test", "-pgo", "ci/cpu.pprof", "fmt"}, ActionDeny},
 		"the directory itself":       {root, filepath.Join(root, "internal"), []string{"go", "vet", "."}, ActionDeny},
 	} {
 		assert.Equal(t, ActionRewrite, Match(c.dir, c.argv).Action, name+", in the task's directory")
@@ -112,14 +124,16 @@ func TestMatch_ADirectoryReachedThroughALinkMatchesNoTask(t *testing.T) {
 	}
 	require.NoError(t, os.Symlink(filepath.Join("deep", "child"), filepath.Join(root, "alias")))
 	require.NoError(t, os.Symlink(filepath.Join("deep", "child"), filepath.Join(root, "spa", "alias")))
+	require.NoError(t, os.Symlink(".", filepath.Join(root, "self"))) // the repository's root once more, inside it
 	for name, c := range map[string]struct {
 		cwd  string
 		argv []string
 	}{
-		"a package":                 {"alias", []string{"go", "test", "../x"}},
-		"a package, below the link": {"alias/sub", []string{"go", "test", "../../x"}},
-		"a file":                    {"spa/alias", []string{"pnpm", "vitest", "run", "../a.test.ts"}},
-		"no path at all":            {"alias", []string{"make", "lint"}},
+		"a package":                        {"alias", []string{"go", "test", "../x"}},
+		"a package, below the link":        {"alias/sub", []string{"go", "test", "../../x"}},
+		"a file":                           {"spa/alias", []string{"pnpm", "vitest", "run", "../a.test.ts"}},
+		"a file, below a link to the root": {"self/spa", []string{"pnpm", "vitest", "run", "../../self/spa/a.test.ts"}},
+		"no path at all":                   {"alias", []string{"make", "lint"}},
 	} {
 		r := Match(filepath.Join(root, c.cwd), c.argv)
 		assert.Equal(t, ActionDeny, r.Action, name)

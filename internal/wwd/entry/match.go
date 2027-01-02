@@ -251,12 +251,15 @@ func equal(a, b []string) bool {
 	return true
 }
 
+// goPathFlags are the flags of go whose value is a file or directory it reads: what is tested depends on it.
+var goPathFlags = map[string]bool{"-C": true, "-modfile": true, "-overlay": true, "-pgo": true}
+
 // relativePath says whether a word of tool's command, or the value joined to a flag, reads as a path relative to the working directory: one
 // written with a dot directory, also in a list (`fmt,./lib`). go takes little else for one (`internal/x` is an import path, `-run TestA/sub` a
-// regexp): a source file, and -C, whose value is a directory. For another tool a slash is enough, and a word that is no path after all costs
-// the match, never a wrong one. A bare name (`-p tsconfig.json`) cannot be told from a word.
+// regexp): a source file, and the value of a flag that names a file or directory to read. For another tool a slash is enough, and a word that is
+// no path after all costs the match, never a wrong one. A bare name (`-p tsconfig.json`) cannot be told from a word.
 func relativePath(tool, w string) bool {
-	if tool == "go" && (flagName(w) == "-C" || strings.HasSuffix(w, ".go")) {
+	if tool == "go" && (goPathFlags[flagName(w)] || strings.HasSuffix(w, ".go")) {
 		return true
 	}
 	if strings.HasPrefix(w, "-") {
