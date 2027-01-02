@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/wake/purdex/internal/team"
+	"github.com/wake/purdex/internal/tmux"
 )
 
 // The tmux session of a SPAWNED remote member ends with its kill (#4706). Everything runs on tmux.FakeExecutor and a fake
@@ -216,6 +217,9 @@ func TestRemoteKillSession_GoneButStillRunningIsNotKilled(t *testing.T) {
 	t.Run("the conversation lives in another process", func(t *testing.T) {
 		f, _ := spawnedRemote(t)
 		f.endMember()
+		f.origins.mu.Lock()
+		f.origins.dead = nil
+		f.origins.mu.Unlock()
 		f.so.mu.Lock()
 		f.so.members["sid-m1"] = team.Origin{SessionID: "sid-m1", PID: 77, ProcStart: "p77"}
 		f.so.mu.Unlock()
@@ -247,4 +251,91 @@ func TestRemoteKillSession_ConsentWithdrawnDuringTheWait(t *testing.T) {
 	}
 	f.killSpawned("killed")
 	f.wantNoTmuxKill()
+}
+
+// afterRead runs once, between the read of the session's identity and the kill that follows it.
+type afterRead struct {
+	*tmux.FakeExecutor
+	then func()
+}
+
+func (a *afterRead) PaneIdentity(ctx context.Context, target, option string) (tmux.PaneIdentity, error) {
+	id, err := a.FakeExecutor.PaneIdentity(ctx, target, option)
+	if then := a.then; then != nil {
+		a.then = nil
+		then()
+	}
+	return id, err
+}
+
+// The tag is cleared after it was read: the tmux server compares it where it kills. The retry sees the session taken over.
+func TestRemoteKillSession_TheTagClearedAfterTheReadIsNotKilled(t *testing.T) {
+	f, _ := spawnedRemote(t)
+	name, _ := team.SpawnTmuxName(cmdUUID1)
+	f.m.tmux = &afterRead{f.tmux, func() { f.tmux.SetSessionTag(name, spawnTagOption, "") }}
+	f.killSpawnedRetry()
+	if !f.memberSessionAlive() {
+		t.Fatal("a session taken over was killed")
+	}
+	f.killSpawned("killed")
+	if !f.memberSessionAlive() {
+		t.Fatal("the retry killed a session taken over")
+	}
+}
+
+func TestKillMember_TheTagClearedAfterTheReadIsNotKilled(t *testing.T) {
+	f, root := newTeamFixture(t, 1)
+	m1 := f.member(1, root, "sid-m1", "w-one", nil)
+	op, _, err := f.m.store.GetSpawnOp(m1.SpawnOp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.m.tmux = &afterRead{f.tmux, func() { f.tmux.SetSessionTag(op.TmuxName, spawnTagOption, "") }}
+	if code, _, e := f.kill("/tmp/10.sock", m1.Ref); code != http.StatusServiceUnavailable {
+		t.Fatalf("kill = %d %+v, want a retryable 503", code, e)
+	}
+	if !f.tmux.HasSession(op.TmuxName) {
+		t.Fatal("a session taken over was killed")
+	}
+	if code, _, e := f.kill("/tmp/10.sock", m1.Ref); code != http.StatusConflict || e.Error != team.ErrNotYourMember || !f.tmux.HasSession(op.TmuxName) {
+		t.Fatalf("the next kill = %d %+v, want 409 for the missing tag", code, e)
+	}
+}
+
+func TestRemoteKillSession_ConsentWithdrawnDuringTheTmuxRead(t *testing.T) {
+	f, _ := spawnedRemote(t)
+	f.m.tmux = &afterRead{f.tmux, func() { grantLeadHost(f, false) }}
+	f.killSpawned("killed")
+	f.wantNoTmuxKill()
+}
+
+func TestRemoteKillSession_AHungTmuxIsRetryable(t *testing.T) {
+	f, _ := spawnedRemote(t)
+	hung := hangKills(f)
+	f.killSpawnedRetry()
+	if n := len(hung.started); n != 1 {
+		t.Fatalf("kills = %d, want 1", n)
+	}
+}
+
+// The registry has a file it cannot verify: the conversation may be running in another process.
+func TestRemoteKillSession_AnUnknownPresenceKeepsItUntilTheRetry(t *testing.T) {
+	f, _ := spawnedRemote(t)
+	f.m.spawnSleep = func(context.Context, time.Duration) {
+		f.endMember()
+		f.origins.mu.Lock()
+		f.origins.dead, f.origins.unknown = nil, map[string]bool{"sid-m1": true}
+		f.origins.mu.Unlock()
+	}
+	f.m.killProcess = func(int) error { return nil }
+	f.killSpawnedRetry()
+	f.wantNoTmuxKill()
+	f.endMember()
+	f.origins.mu.Lock()
+	f.origins.unknown = nil
+	f.origins.mu.Unlock()
+	f.killSpawned("killed")
+	if f.memberSessionAlive() {
+		t.Fatal("the retry left the session")
+	}
 }
