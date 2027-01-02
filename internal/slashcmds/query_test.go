@@ -37,6 +37,10 @@ func fakeClaude(mode string) {
 		hold()
 		return
 	}
+	if mode == "hold-briefly" { // longer than the test's limit; it ends by itself, so nothing has to signal it
+		<-time.After(6 * time.Second)
+		return
+	}
 	dir := os.Getenv("FAKE_DIR")
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil {
@@ -107,13 +111,12 @@ func fakeClaude(mode string) {
 		answer("success", req.RequestID)
 	case "escaped-holder": // outside the group, so only the open stderr matters
 		child := exec.Command(os.Args[0])
-		child.Env = []string{"FAKE_CLAUDE=hold"}
+		child.Env = []string{"FAKE_CLAUDE=hold-briefly"}
 		child.Stderr = os.Stderr
 		child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		if child.Start() != nil {
 			os.Exit(5)
 		}
-		_ = os.WriteFile(filepath.Join(dir, "holder"), []byte(strconv.Itoa(child.Process.Pid)), 0o600)
 		hold()
 	case "holder-exits":
 		spawnHolder()
@@ -281,7 +284,6 @@ func TestQueryLeavesNothingBehind(t *testing.T) {
 			for !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
 				select {
 				case <-deadline:
-					_ = syscall.Kill(pid, syscall.SIGKILL)
 					t.Fatal("the descendant outlived the query")
 				case <-time.After(20 * time.Millisecond):
 				}
@@ -292,20 +294,13 @@ func TestQueryLeavesNothingBehind(t *testing.T) {
 
 // A process that left the group and keeps stderr open does not stretch the time limit.
 func TestQueryLimitWithStderrHeldOpen(t *testing.T) {
-	o, dir := fakeOptions(t, "escaped-holder")
+	o, _ := fakeOptions(t, "escaped-holder")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	start := time.Now()
 	_, err := Query(ctx, o)
 	if d := time.Since(start); err == nil || d > 3*time.Second {
 		t.Errorf("err %v after %v", err, d)
-	}
-	raw, err := os.ReadFile(filepath.Join(dir, "holder"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pid, err := strconv.Atoi(string(raw)); err == nil && pid > 1 {
-		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
 }
 
