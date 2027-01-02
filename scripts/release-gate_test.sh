@@ -36,7 +36,7 @@ rc=$(eval "echo \${$var:-0}")
 [ "${FAKE_NOREPORT:-}" = "$task" ] && { echo "pdx test: no host that holds the labels can take $task right now, queued anyway: air26 (off)" >&2; echo "pdx test: wwd did not answer; do not resend" >&2; exit 3; }
 # a job that was cancelled while it was queued ran nowhere (#4724); and a report whose members are not what they should be
 [ "${FAKE_CANCELLED:-}" = "$task" ] && { printf '{"id":"job-%s","task":"%s","state":"cancelled","exit":null,"host":"","cache_hit":false,"duration_s":0}\n' "$task" "$task"; exit 130; }
-[ "${FAKE_ODD:-}" = "$task" ] && { printf '{"id":"\\u0000","task":"%s","state":"failed","exit":"","host":"two * words","duration_s":"soon"}\n' "$task"; exit 1; }
+[ "${FAKE_ODD:-}" = "$task" ] && { printf '{"id":"\\u0000","task":"%s","state":"failed","exit":"","host":"two * words-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","duration_s":"soon"}\n' "$task"; exit 1; }
 [ "${FAKE_BLANK:-}" = "$task" ] && { printf '{"id":"\\u0000","task":"%s","state":"succeeded","exit":0,"host":" ","cache_hit":false,"duration_s":1}\n' "$task"; exit 0; }
 cache=false; [ "${FAKE_CACHE:-}" = "$task" ] && cache=true
 state=succeeded; [ "$rc" != 0 ] && state=failed
@@ -110,7 +110,7 @@ for bad in FAKE_CANCELLED FAKE_ODD FAKE_BLANK; do
 	[ "$rc" = 1 ] || fail "$bad: exit $rc, want 1: $out"
 	case "$bad" in
 	FAKE_CANCELLED) want="go-all FAIL - - job-go-all ran 0" ;;
-	FAKE_ODD) want="go-all FAIL - two_words _ ran -" ;;
+	FAKE_ODD) want="go-all FAIL - two_words-xxxxxxxxxxxxxxxxxxxxxxxxxxxx _ ran -" ;;
 	FAKE_BLANK) want="go-all FAIL 0 _ _ ran report is not a success of go-all" ;;
 	esac
 	[ "$(echo "$out" | grep "^go-all " | tr -s ' ')" = "$want" ] || fail "$bad: want the row '$want': $out"
