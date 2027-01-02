@@ -59,6 +59,21 @@ func body() wire.JobSubmission {
 	}
 }
 
+// One caller asks under one name, however often, and no two callers share one.
+func TestACallerAsksUnderOneNameOfItsOwn(t *testing.T) {
+	api := newAPI()
+	a, b := New(api), New(api)
+	for _, r := range []Recorder{a, a, b} {
+		if _, err := r.Register(context.Background(), body()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := api.registered
+	if got[0].Waiter == "" || got[1].Waiter != got[0].Waiter || got[2].Waiter == "" || got[2].Waiter == got[0].Waiter {
+		t.Fatalf("waiters %q %q %q", got[0].Waiter, got[1].Waiter, got[2].Waiter)
+	}
+}
+
 func TestRegisterSendsTheRunAndReturnsTheClaim(t *testing.T) {
 	api := newAPI()
 	h, err := Recorder{API: api}.Register(context.Background(), body())

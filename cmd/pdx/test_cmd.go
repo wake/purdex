@@ -45,7 +45,7 @@ func testMain(args []string, stdout, stderr io.Writer) int {
 	o := testcmd.Options{
 		Args: a, Dir: dir, API: testcmd.NewPatient(api, client.MutateTimeout), Env: os.Environ(),
 		Session: submitterSession(), Stdout: stdout, Stderr: stderr,
-		Recorder: localrec.Recorder{API: api}, // a wwd without the local-runs route runs the command unrecorded
+		Recorder: localrec.New(api), // a wwd without the local-runs route runs the command unrecorded
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		o.LogDir = filepath.Join(home, ".local", "share", "wwd", "local-runs")
