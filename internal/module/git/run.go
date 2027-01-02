@@ -19,6 +19,7 @@ import (
 const (
 	maxOutput    = 8 << 20
 	maxStderrLog = 500
+	tagRemote    = "remote" // the one git that reads origin's address
 )
 
 var (
@@ -102,7 +103,9 @@ func (r runner) run(ctx context.Context, tag, dir string, extraEnv []string, arg
 	case errors.Is(err, errNoExe):
 		return nil, errNoGit
 	case errors.As(err, &ee):
-		if s := strings.TrimSpace(string(stderr)); s != "" {
+		if s := strings.TrimSpace(string(stderr)); tag == tagRemote {
+			log.Printf("[git] %s: exit %d", tag, ee.ExitCode()) // what it said may hold origin's address (transfer.credentialsInUrl=die)
+		} else if s != "" {
 			log.Printf("[git] %s: exit %d: %s", tag, ee.ExitCode(), s)
 		}
 		return nil, &gitError{exit: ee.ExitCode()}

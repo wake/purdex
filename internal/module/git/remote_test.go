@@ -110,5 +110,23 @@ func TestRemote_NoOriginInLog(t *testing.T) {
 	_, err = remoteOf(t, d)
 	assert.ErrorIs(t, err, errNoRemote)
 	assert.NotContains(t, buf.String(), "FAKE-TOKEN")
-	assert.Contains(t, buf.String(), "No such remote", "what a failed git said is still logged")
+	assert.Contains(t, buf.String(), "[git] remote: exit", "that it failed is still logged")
+}
+
+// A real git that refuses the address prints it, with only the password hidden; a token often sits in the user name.
+func TestRemote_RefusedOriginNotInLog(t *testing.T) {
+	d := newRepo(t)
+	write(t, d, "a", "1\n")
+	commitAll(t, d, "x")
+	gitIn(t, d, "remote", "add", "origin", "https://FAKE-TOKEN-do-not-leak:x@git.example.invalid/o/r")
+	gitIn(t, d, "config", "transfer.credentialsInUrl", "die")
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	_, err := remoteOf(t, d)
+	require.ErrorIs(t, err, errNoRemote)
+	assert.NotContains(t, buf.String(), "FAKE-TOKEN")
+	assert.NotContains(t, buf.String(), "git.example.invalid")
+	assert.Contains(t, buf.String(), "[git] remote: exit 128")
 }

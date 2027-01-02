@@ -44,7 +44,7 @@ type remoteInfo struct{ host, owner, repo, branch string }
 
 // remote reads origin through `remote get-url` (it applies insteadOf, config --get does not) and the branch from HEAD.
 func (r runner) remote(ctx context.Context, rp *repo) (remoteInfo, error) {
-	out, err := r.run(ctx, "remote", rp.root, rp.env, "remote", "get-url", "origin")
+	out, err := r.run(ctx, tagRemote, rp.root, rp.env, "remote", "get-url", "origin")
 	var ge *gitError
 	if errors.As(err, &ge) {
 		return remoteInfo{}, errNoRemote
