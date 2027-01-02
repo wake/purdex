@@ -1,14 +1,15 @@
 import { WebContentsView, BrowserWindow, type WebContents } from 'electron'
 import { join } from 'node:path'
 import { BROWSER_PARTITION, ensureBrowserSession } from './browser-session'
-import { attachPageWindows, type PageWindows } from './browser-popups'
-import { attachFind, requestFind, type PageFind } from './browser-find'
-import { attachPick, type PagePick } from './browser-pick'
+import { attachPageWindows } from './browser-popups'
+import { attachFind, requestFind } from './browser-find'
+import { attachPick } from './browser-pick'
 import { BrowserDownloads, downloadPane } from './browser-downloads'
 import { isAllowedUrl } from './browser-url'
 import { hostPartition } from './browser-host-session'
+import type { Snapshot, ViewEntry } from './browser-view-entry'
 import { watchPage } from './browser-view-events'
-import { loadPage, wantedFrom, wantedUrl, type HostSessions, type LoadError } from './browser-view-load'
+import { loadPage, wantedFrom, wantedUrl, type HostSessions } from './browser-view-load'
 import { hostFor, hostUrl } from './loopback-url'
 import { checkMemoryLimit, getMetrics, type TabMetrics } from './browser-view-memory'
 
@@ -19,47 +20,8 @@ interface Bounds {
   height: number
 }
 
-export interface ViewEntry {
-  view: WebContentsView
-  paneId: string
-  url: string
-  /** The host whose loopback this pane shows; fixed for the life of the view. */
-  hostId?: string
-  /** The load waiting for that host to be ready. Replaced or cleared, it never happens. */
-  pending: { url: string; from: string } | null
-  /** Whose page the load under way brings (a `from`). Null once it ended or was cancelled: what commits then is still `loaded.from`'s. */
-  own: { from: string } | null
-  /** Whose page a retry of `error` brings. */
-  failedFrom?: string
-  window: BrowserWindow
-  /** Where the page's new tabs go: a mini window has no tab strip, so its parent. */
-  tabWindow: BrowserWindow
-  pageWindows: PageWindows
-  find: PageFind
-  pick: PagePick
-  state: 'active' | 'background'
-  lastActiveAt: number
-  cleanupListeners?: () => void
-  /** Set while the last main-frame load is a failed one; the view is hidden meanwhile. */
-  error: LoadError | null
-  /** The pane content's url this view is showing pages for; the page itself may have moved on from it. */
-  from: string
-  /** The last main-frame page that committed; null until one has. A 204, a stop or a failure leaves it. */
-  loaded: { url: string; from: string } | null
-  /** `from`, once that turned out to be a download and not a page: the SPA then puts New Tab in the pane. */
-  downloadOnly?: string
-}
-
-export interface Snapshot {
-  url: string
-  paneId: string
-  error: ViewEntry['error']
-  from: string
-  window: BrowserWindow
-  hostId?: string
-}
-
 const DEFAULTS = {
+  nextPageMs: 30_000,
   idleTimeoutMs: 5 * 60 * 1000,   // 5 minutes
   maxBackground: 3,
 }
@@ -160,6 +122,7 @@ export class BrowserViewManager {
   /** Move view to background (not destroyed — idle timer will discard later). */
   background(paneId: string): void {
     this.deactivate(paneId)
+    this.enforceMaxBackground()
   }
 
   /** `from`: set when the pane's content changed, not when the user typed an address. */
@@ -321,6 +284,7 @@ export class BrowserViewManager {
     if (!entry) return
 
     entry.state = 'active'
+    entry.leftAt = undefined
     entry.lastActiveAt = Date.now()
     entry.view.webContents.backgroundThrottling = false
     this.clearTimer(paneId)
@@ -353,9 +317,6 @@ export class BrowserViewManager {
 
     // Start idle timer
     this.startIdleTimer(paneId)
-
-    // Check max background count
-    this.enforceMaxBackground()
   }
 
   private startIdleTimer(paneId: string): void {
@@ -410,9 +371,10 @@ export class BrowserViewManager {
     this.clearTimer(paneId)
   }
 
+  /** Those that may be dropped: not one the next App page still has the time to ask for. */
   private backgroundOldestFirst(): ViewEntry[] {
     return Array.from(this.views.values())
-      .filter((e) => e.state === 'background')
+      .filter((e) => e.state === 'background' && Date.now() - (e.leftAt ?? -Infinity) >= DEFAULTS.nextPageMs)
       .sort((a, b) => a.lastActiveAt - b.lastActiveAt)
   }
 
@@ -429,6 +391,15 @@ export class BrowserViewManager {
 
   getMetrics(): TabMetrics[] {
     return getMetrics(this.views, this.snapshots)
+  }
+
+  /** The App page that placed these is gone: the next one asks for what it shows, and finds the page as it was left. */
+  backgroundForWindow(win: BrowserWindow): void {
+    for (const entry of this.views.values()) {
+      if (entry.window !== win || entry.state !== 'active') continue
+      entry.leftAt = Date.now()
+      this.deactivate(entry.paneId)
+    }
   }
 
   cleanupForWindow(win: BrowserWindow): void {

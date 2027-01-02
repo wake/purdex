@@ -46,6 +46,7 @@ const miniWindowManager = new MiniWindowManager(browserViewManager, () =>
   windowManager.getAllWindows().filter((win) => readyWindows.has(win.webContents)),
   (win) => readyWindows.pageOf(win.webContents))
 const localDaemon = createLocalDaemon(nodeDeps((m) => console.log(m)))
+windowManager.setOnPageGone((win) => browserViewManager.backgroundForWindow(win))
 windowManager.setOnWindowClosed((win) => {
   browserViewManager.cleanupForWindow(win)
   try {

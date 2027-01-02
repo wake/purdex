@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import type { Snapshot, ViewEntry } from './browser-view-manager'
+import type { Snapshot, ViewEntry } from './browser-view-entry'
 
 export interface TabMetrics {
   paneId: string

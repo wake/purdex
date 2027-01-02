@@ -1,6 +1,7 @@
 import { BrowserWindow, app, ipcMain } from 'electron'
 import { join } from 'path'
 import { guardAppWindow } from './app-window-guard'
+import { ERR_ABORTED } from './ready-windows'
 
 const BUNDLED_URL = 'app://./index.html'
 
@@ -16,6 +17,12 @@ export class WindowManager {
   private loadedUrls = new WeakMap<BrowserWindow, string>()
   private pendingUrls = new WeakMap<BrowserWindow, string>()
   private onWindowClosed?: (win: BrowserWindow) => void
+  private onPageGone?: (win: BrowserWindow) => void
+
+  /** The App page of `win` crashed, or the next one (a reload) has taken over. */
+  setOnPageGone(cb: (win: BrowserWindow) => void): void {
+    this.onPageGone = cb
+  }
 
   setOnWindowClosed(cb: (win: BrowserWindow) => void): void {
     this.onWindowClosed = cb
@@ -72,7 +79,17 @@ export class WindowManager {
 
     win.webContents.on('render-process-gone', (_event, details) => {
       console.error(`[WindowManager] renderer crashed: ${details.reason}`)
-      if (!win.isDestroyed()) this.loadSPA(win)
+      // Not inside the event: loading a page there takes the whole App down (Electron 41).
+      setImmediate(() => {
+        if (win.isDestroyed()) return
+        this.onPageGone?.(win)
+        this.loadSPA(win)
+      })
+    })
+    // Every way to reload, once the next document has taken over. An error page does too, and says so in its own event (as ReadyWindows).
+    win.webContents.on('did-navigate', () => this.onPageGone?.(win))
+    win.webContents.on('did-fail-provisional-load', (_event, code, _description, _url, isMainFrame) => {
+      if (isMainFrame && code !== ERR_ABORTED) this.onPageGone?.(win)
     })
 
     win.on('closed', () => {

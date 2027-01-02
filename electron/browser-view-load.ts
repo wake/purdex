@@ -2,7 +2,7 @@
 import type { BrowserHostSessions } from './browser-host-session'
 import type { HostErrorReason } from './browser-tunnel'
 import { logUrlError } from './browser-url'
-import type { ViewEntry } from './browser-view-manager'
+import type { ViewEntry } from './browser-view-entry'
 import { isLoopbackUrl } from './loopback-url'
 
 export type HostSessions = Pick<BrowserHostSessions, 'prepare' | 'reasonOf'>

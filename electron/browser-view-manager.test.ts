@@ -39,6 +39,7 @@ vi.mock('electron', () => ({
   WebContentsView: class {
     webContents = fakeContents()
     setBounds = vi.fn()
+    getBounds = () => ({ x: 0, y: 0, width: 0, height: 0 })
     setVisible = vi.fn()
     constructor(public options: unknown) { h.calls.push('view'); h.views.push(this) }
   },
@@ -293,6 +294,89 @@ describe('BrowserViewManager', () => {
       expect(m.getMetrics()).toHaveLength(1)
       m.cleanupForWindow(w)
       expect(m.getMetrics()).toEqual([])
+    })
+  })
+
+  describe('the App page of a window is gone (a crash, a reload)', () => {
+    const OFF = { x: -10000, y: -10000, width: 1, height: 1 }
+    const placed = (i: number) => vi.mocked(views()[i].setBounds as never as ReturnType<typeof vi.fn>).mock.lastCall?.[0]
+
+    it('its pages leave the screen without being closed; those of another window and of a mini window stay', async () => {
+      const m = await newManager()
+      const [w, other, mini] = [win(), win(), win()]
+      m.open(w, PAGE, 'p1')
+      m.open(w, PAGE, 'p2')
+      m.open(other, PAGE, 'p3')
+      m.open(mini, PAGE, 'mini', w)
+      for (const id of ['p1', 'p2', 'p3', 'mini']) m.resize(id, { x: 10, y: 20, width: 300, height: 200 })
+      m.backgroundForWindow(w)
+      expect([0, 1, 2, 3].map(placed)).toEqual([OFF, OFF, { x: 10, y: 20, width: 300, height: 200 }, { x: 10, y: 20, width: 300, height: 200 }])
+      expect(['p1', 'p2', 'p3', 'mini'].map((id) => m.getEntry(id)?.state)).toEqual(['background', 'background', 'active', 'active'])
+      for (const v of views()) expect(v.webContents.close).not.toHaveBeenCalled()
+    })
+
+    it('the next page gets the same view back, and it is not loaded again', async () => {
+      const m = await newManager()
+      const w = win()
+      m.open(w, PAGE, 'p1', undefined, PAGE)
+      m.backgroundForWindow(w)
+      m.open(w, PAGE, 'p1', undefined, PAGE)
+      expect(m.getEntry('p1')?.state).toBe('active')
+      expect(views()).toHaveLength(1)
+      expect(views()[0].webContents.loadURL).toHaveBeenCalledTimes(1)
+    })
+
+    it('over the background count none is dropped: the next page takes back what it shows, and the count holds again after', async () => {
+      const m = await newManager()
+      const w = win()
+      const ids = ['p1', 'p2', 'p3', 'p4', 'p5']
+      for (const id of ids) { m.open(w, PAGE, id); vi.advanceTimersByTime(1000) }
+      m.backgroundForWindow(w)
+      expect(ids.filter((id) => m.getEntry(id))).toEqual(ids)
+      for (const id of ids.slice(0, 4)) m.open(w, PAGE, id)
+      expect(views()).toHaveLength(5)
+      vi.advanceTimersByTime(30_000) // what the next page did not ask for is no longer waited for
+      for (const id of ids.slice(0, 3)) m.background(id)
+      expect(ids.filter((id) => m.getEntry(id))).toHaveLength(4)
+    })
+
+    it('until the next page had its time, neither another window nor the memory check drops one; after it they do', async () => {
+      const m = await newManager()
+      const [w, other] = [win(), win()]
+      const ids = ['p1', 'p2', 'p3', 'p4']
+      for (const id of ids) m.open(w, PAGE, id)
+      m.open(other, PAGE, 'o1')
+      vi.advanceTimersByTime(29_000)
+      h.metrics = [{ pid: 1, memory: { workingSetSize: 600 * 1024 } }]
+      m.backgroundForWindow(w)
+      m.background('o1')
+      expect(ids.filter((id) => m.getEntry(id))).toEqual(ids)
+      m.open(other, PAGE, 'o1')
+      vi.advanceTimersByTime(1000) // the memory check
+      expect(ids.filter((id) => m.getEntry(id))).toEqual(ids)
+      vi.advanceTimersByTime(30_000) // the next one
+      expect(ids.filter((id) => m.getEntry(id))).toHaveLength(3)
+    })
+
+    it('one the next page took back is like any other again: the count holds at once', async () => {
+      const m = await newManager()
+      const w = win()
+      const ids = ['p1', 'p2', 'p3', 'p4']
+      for (const id of ids) m.open(w, PAGE, id)
+      m.backgroundForWindow(w)
+      for (const id of ids) m.open(w, PAGE, id)
+      for (const id of ids) m.background(id)
+      expect(ids.filter((id) => m.getEntry(id))).toHaveLength(3)
+    })
+
+    it('gives the keyboard back to the App, and a second time does nothing', async () => {
+      const m = await newManager()
+      const w = { ...(win() as object), isFocused: () => true } as never as { webContents: { focus: ReturnType<typeof vi.fn> } }
+      m.open(w as never, PAGE, 'p1')
+      m.backgroundForWindow(w as never)
+      expect(w.webContents.focus).toHaveBeenCalledTimes(1)
+      m.backgroundForWindow(w as never)
+      expect(w.webContents.focus).toHaveBeenCalledTimes(1)
     })
   })
 
