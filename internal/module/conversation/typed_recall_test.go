@@ -491,3 +491,35 @@ func TestRecall_MismatchBesideANoticeClearsNothing(t *testing.T) {
 		t.Fatalf("clears %q input %q", re.comp.clears(), re.comp.now())
 	}
 }
+
+// cutRows is a queue that may be missing rows (it overflowed, then drained below the cap) and now holds `contents`.
+func cutRows(contents ...string) []string {
+	var rows []string
+	for i := 0; i <= ccnorm.MaxQueueEntries; i++ {
+		rows = append(rows, queueRow("enqueue", "filler"))
+	}
+	rows = append(rows, queueRow("popAll", "no such text")) // takes every user entry
+	for _, c := range contents {
+		rows = append(rows, queueRow("enqueue", c))
+	}
+	return rows
+}
+
+// A lost row may have been anything, so the notices' exemption does not apply to a cut queue.
+func TestRecall_ACutQueueWithHiddenEntriesIsUnsupported(t *testing.T) {
+	for name, rows := range map[string][]string{"user and notice": cutRows("a", noticeText), "notice only": cutRows(noticeText)} {
+		t.Run(name, func(t *testing.T) {
+			re := newRecallEnv(t, rows...)
+			re.popped = "a"
+			errOf(t, re.recall(""), 409, "recall_unsupported")
+			if re.keys.n() != 0 {
+				t.Fatal("nothing may be pressed")
+			}
+		})
+	}
+	t.Run("user only", func(t *testing.T) {
+		re := newRecallEnv(t, cutRows("a")...)
+		re.popped = "a"
+		re.ok(t, re.recall(""), "a")
+	})
+}

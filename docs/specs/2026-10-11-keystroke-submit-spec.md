@@ -67,7 +67,8 @@ Claude Code's state); the residual risks of §5 are accepted by the user.
   Clicking with a draft in the input puts the recalled text first, then a newline, then the draft (nothing is lost); Up acts only
   on an empty input.
 - **Recall (Up on an empty deck input) / undo of a pending message:** `POST /api/sessions/{code}/recall` under the same lock.
-  Before Up: needs `$.prompt.read` empty and `header.queued` non-empty, all items user-sent, task notifications aside (they stay queued on Up; a peer text or another harness item → `recall_unsupported`); the join of
+  Before Up: needs `$.prompt.read` empty and `header.queued` non-empty, all items user-sent, task notifications aside (they stay queued on Up; a peer text or another harness item → `recall_unsupported`; so does any hidden item when the queue may be missing rows.
+  A notice is told by its opening tag, so a message the person types that opens the same way counts as one); the join of
   the items (each trailing-whitespace trimmed, joined by one `\n`; Claude Code pops **all** items at once) must fit
   `promptq.MaxTextBytes` and no item may sit at the feed's 2000-rune cap (it may have been cut), else `409 recall_too_long`
   (nothing pressed). While the queue still shows a row the last successful recall brought back (the

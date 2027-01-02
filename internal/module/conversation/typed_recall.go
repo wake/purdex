@@ -101,9 +101,12 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusConflict, "no_owner")
 		return
 	}
-	notices := 0
+	notices, cut := 0, false
 	queued, hidden, ok := m.queuedOf(w, r.Context(), again.SessionID, m.observeStages, // the ledger looks first, to name the rows
-		func(_ string, e *convfeed.Entry) { notices = e.Header().QueuedNotices })
+		func(_ string, e *convfeed.Entry) {
+			h := e.Header()
+			notices, cut = h.QueuedNotices, h.QueueCut
+		})
 	if !ok {
 		return
 	}
@@ -113,7 +116,7 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
-	case hidden > notices || !allUser(queued):
+	case hidden > notices || !allUser(queued) || (cut && hidden > 0): // a lost row may be anything: no notice exemption
 		refuse(w, http.StatusConflict, "recall_unsupported") // Up was not measured with a peer's text or another harness item
 		return
 	case len(queued) == 0:
