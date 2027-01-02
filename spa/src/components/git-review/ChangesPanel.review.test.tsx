@@ -155,3 +155,9 @@ describe('the feedback words', () => {
     for (const f of [en, zhTW] as Array<Record<string, string>>) expect(f[`changes.review.feedback.${k}`]?.length).toBeGreaterThan(0)
   })
 })
+
+describe('the pull request error words', () => {
+  it.each(['cli_unauthenticated', 'rate_limited'])('%s names no one provider, in both language files', (k) => {
+    for (const f of [en, zhTW] as Array<Record<string, string>>) expect(f[`changes.review.error.${k}`]).not.toMatch(/\bgh\b|GitHub| gh /)
+  })
+})
