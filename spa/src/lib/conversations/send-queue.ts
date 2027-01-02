@@ -485,8 +485,9 @@ export class SendQueue {
     for (const u of rows) {
       const fits = (e: QueueEntry): boolean => {
         if (e.state === 'sending' || done.has(e) || normalizePrompt(u.text) !== e.text || u.at < refOf(e) - ECHO_BEFORE_MS) return false
+        // one sent again under its id keeps its first `startedAt`, so its last answer bounds the window.
         // a handed message's echo may come minutes later (Claude Code read it off its queue), even after it went `maybe`
-        const to = e.state === 'sent' || (e.state === 'maybe' && e.handedAt !== undefined) ? (e.settledAt ?? e.startedAt) + (this.port.echo?.afterMs ?? ECHO_BEFORE_MS) : e.startedAt + HAND_TIMEOUT_MS + ECHO_AFTER_MS
+        const to = e.state === 'sent' || (e.state === 'maybe' && e.handedAt !== undefined) ? (e.settledAt ?? e.startedAt) + (this.port.echo?.afterMs ?? ECHO_BEFORE_MS) : Math.max(e.startedAt + HAND_TIMEOUT_MS, this.replaying(e) ? e.settledAt! : 0) + ECHO_AFTER_MS
         return u.at <= to
       }
       const cands = open.filter(fits)

@@ -101,12 +101,22 @@ describe('workerAdapter', () => {
 
   it.each<[string, unknown, number, string]>([
     ['a refusal', new NexApiError(409, 'lease_held', 'held'), 409, 'lease_held'],
+    ['a 5xx without a code', new NexApiError(500, 'http_500', 'x'), 500, 'http_500'],
     ['a dropped connection', new NexApiError(0, 'network', 'dropped'), 0, 'network'],
     ['anything else', new TypeError('boom'), 0, 'network'],
   ])('no lease (%s): the message request never went out', async (_name, error, status, code) => {
     registerWorkerLease(H, E, { ensureLease: () => Promise.reject(error), forget: vi.fn() })
     expect(await workerAdapter(H, E).port().submit('hi', 'cm1')).toEqual({ kind: 'rejected', status, code, unsent: true })
     expect(api.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, number, string, object]>([
+    ['without a code may have taken the message', 500, 'http_500', { kind: 'network' }],
+    ['with a code did not', 503, 'draining', { kind: 'rejected', status: 503, code: 'draining' }],
+  ])('a 5xx %s', async (_name, status, code, outcome) => {
+    registerWorkerLease(H, E, lease())
+    vi.mocked(api.sendMessage).mockRejectedValueOnce(new NexApiError(status, code, 'x'))
+    expect(await workerAdapter(H, E).port().submit('hi', 'cm1')).toEqual(outcome)
   })
 
   it.each(['stalled', 'failed_to_launch'] as const)('a 200 whose turn did not and will not run (%s) is a refusal', async (delivery) => {

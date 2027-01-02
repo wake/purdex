@@ -103,7 +103,10 @@ export function workerAdapter(hostId: string, executionId: string): DeckAdapter 
           if (delivery === 'stalled' || delivery === 'failed_to_launch') return { kind: 'rejected', status: 200, code: delivery }
           return { kind: 'accepted' }
         } catch (e) {
-          return posted ? outcomeOf(e, lease) : unsentOf(e, lease)
+          if (!posted) return unsentOf(e, lease)
+          // Nexen's 5xx without a code may come after it stored the turn; the coded ones refuse before that
+          if (e instanceof NexApiError && e.status >= 500 && e.code === `http_${e.status}`) return { kind: 'network' }
+          return outcomeOf(e, lease)
         }
       },
       async interrupt() {

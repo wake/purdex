@@ -57,6 +57,15 @@ describe('sending a worker\'s `maybe` message again', () => {
     expect(q.entries()).toEqual([])
   })
 
+  it('is settled by a row stamped at the second hand-out too, when that answer was lost as well', async () => {
+    const { q, id } = await lost()
+    send.mockRejectedValueOnce(dropped)
+    await again(q, id)
+    expect(q.entries()[0].state).toBe('maybe')
+    q.reconcile([{ type: 'user', id: 'u1', at: SENT_AT + 60_500, index: 0, text: 'run the tests', source: 'user' } as UserItem])
+    expect(q.entries()).toEqual([])
+  })
+
   it('stays `maybe` when no lease comes, and the third try still uses the id', async () => {
     const { q, id } = await lost()
     ensureLease.mockReturnValueOnce(new Promise(() => {}))
