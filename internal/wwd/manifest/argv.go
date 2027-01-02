@@ -190,7 +190,7 @@ func (t *Task) Render(args []string, env RenderEnv) ([]string, error) {
 			return nil, fmt.Errorf("task %s needs at least one package", t.Name)
 		}
 		for _, a := range args {
-			if err := checkPackage(a); err != nil {
+			if err := CheckPackage(a); err != nil {
 				return nil, err
 			}
 		}
