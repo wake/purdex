@@ -898,6 +898,8 @@ func (m *Module) localEnvelope(ctx context.Context, hostID, alias string) ipeers
 		Executions:     execs,
 		MailboxEnabled: mailbox,
 		MailboxNative:  native,
+
+		ExecutionsUnavailable: execsUnavailable,
 	})
 
 	return ipeers.Envelope{

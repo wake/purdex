@@ -186,3 +186,36 @@ func TestResolve_ExecutionsUnavailable(t *testing.T) {
 		t.Errorf("tier 4 without the flag = %q, %v", got.SessionCode, err)
 	}
 }
+
+// While the executions cannot be listed, a process that may be a worker takes
+// no message, in a tmux session's row too; a terminal's and a proxy's rows are
+// as ever.
+func TestBuild_ExecutionsUnavailable_WithholdsPossibleWorkers(t *testing.T) {
+	entry := func(entrypoint string) Entry {
+		return Entry{PID: 222, SessionID: exSidA, Name: "a", Inbox: "/tmp/222.sock", Entrypoint: entrypoint}
+	}
+	for entrypoint, worker := range map[string]bool{"sdk-cli": true, "sdk-ts": true, "": true, "cli": false, "claude-vscode": false} {
+		for _, unavailable := range []bool{true, false} {
+			r := Build(BuildInput{Alias: "mlab", Entries: []Entry{entry(entrypoint)}, ExecutionsUnavailable: unavailable})[0]
+			want := ""
+			if worker && unavailable {
+				want = ReasonExecutionsUnavailable
+			}
+			if r.Deliverable != (want == "") || r.Reason != want || r.Agent.Inbox == "" {
+				t.Errorf("entrypoint %q unavailable %v: deliverable %v reason %q, want %q", entrypoint, unavailable, r.Deliverable, r.Reason, want)
+			}
+		}
+	}
+
+	r := Build(BuildInput{Alias: "mlab", Entries: []Entry{entry("")}, ProxyPIDs: map[int]bool{222: true}, ExecutionsUnavailable: true})[0]
+	if r.Reason != "proxy" {
+		t.Errorf("a proxy's reason = %q", r.Reason)
+	}
+	for entrypoint, want := range map[string]string{"sdk-cli": ReasonExecutionsUnavailable, "cli": ""} {
+		r = Build(BuildInput{Alias: "mlab", Entries: []Entry{entry(entrypoint)}, ExecutionsUnavailable: true,
+			Sessions: []SessionSummary{{Code: "c1", Name: "work"}}, Owners: map[string]Owner{"c1": {AgentType: "cc", SessionID: exSidA}}})[0]
+		if r.RowKind != "session" || r.Deliverable != (want == "") || r.Reason != want {
+			t.Errorf("a tmux session's row over %q = %+v", entrypoint, r)
+		}
+	}
+}

@@ -86,6 +86,7 @@ CREATE INDEX IF NOT EXISTS peer_names_ref ON peer_names(ref);
   - headless 的 live entry（執行體這一輪的行程）併進執行體列，不另列；它的 pid 掛到執行體列上。
   - 同一個 session id 若出現在 tmux session 列（對話已被拿回終端機、執行體正在退出），以終端機為準，不列執行體列。
 - **清單要完整**：Nexen 的 `List` 是分頁的，要走完所有頁（沿用 `conversations_http.go` 的完整遍歷與重複 cursor 防護）。中途失敗 ⇒ 這一輪不列任何執行體列，並標記 `executions_unavailable`；此時地址沒命中回 `not_ready`（503），不回 `peer_not_found`（比照 `lineage_unavailable`）。
+  - 這一輪認不出哪個行程是 worker，所以背後行程的登記檔 `entrypoint` 是 `sdk-` 開頭、空白或沒有這個欄位的列（含 tmux session 列：它只用 session id 對應行程，可能對到 worker），一律 `deliverable:false`，reason `executions_unavailable`；送給它的訊息回 `not_ready`（503），不回定論。終端機的對話（`entrypoint` 是 `cli`）照常收訊。代價：使用者自己跑的 `claude -p` 這時也會回稍後再試。這種列仍可以當寄件者。
 - `deliverable`：本機的信箱開著，**而且 `[nex.peer] delivery` 是 `native`** ⇒ true。信箱沒開 ⇒ false，reason `mailbox_disabled`；開著但不是 `native`（空字串是 Nexen 的預設 `prompt`，也算）⇒ false，reason `mailbox_not_native`。peer 訊息不可以包成 prompt 送，所以沒開原生通道時寧可不送；`pdx msg send` 回 409 `not_deliverable`，detail 說明原因。改了 `delivery` 要重啟 daemon 才生效。
   - 例外：開著 `native` 時，Nexen 對三種情況仍會包成 prompt（前一輪被中斷、內文含信封標籤、provider 不支援），由 Nexen 在起行程前決定，這裡擋不到。
   - 回給**別台主機**的清單，執行體列一律 `deliverable:false`，reason `mailbox_local_only`（信箱沒開時仍是 `mailbox_disabled`；不是 `native` 時也回 `mailbox_local_only`，因為對方就算等到 `native` 打開還是送不到），直到跨主機投遞（§5）做完。

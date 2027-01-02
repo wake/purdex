@@ -21,6 +21,11 @@ const (
 	ReasonMailboxLocalOnly = "mailbox_local_only"
 )
 
+// ReasonExecutionsUnavailable: the execution list could not be read, and this
+// process may be a worker, which only its mailbox may write to. It passes:
+// every refusal on it is not_ready, never a verdict.
+const ReasonExecutionsUnavailable = "executions_unavailable"
+
 // SessionSummary is one tmux session as the daemon's inventory describes it.
 type SessionSummary struct {
 	Code, Name, Cwd, TmuxInstance string
@@ -117,7 +122,7 @@ type PeerRecord struct {
 	Cwd         string     `json:"cwd,omitempty"`
 	Agent       *AgentInfo `json:"agent"` // always present, null when none
 	Deliverable bool       `json:"deliverable"`
-	Reason      string     `json:"reason"` // always present: "" | no_agent | not_cc | inbox_dead | proxy | ambiguous | mailbox_disabled | mailbox_not_native | mailbox_local_only
+	Reason      string     `json:"reason"` // always present: "" | no_agent | not_cc | inbox_dead | proxy | ambiguous | mailbox_disabled | mailbox_not_native | mailbox_local_only | executions_unavailable
 }
 
 // WireAddress renders r's from.address: the bare Ref, or "" when the row has
@@ -187,6 +192,9 @@ type BuildInput struct {
 	Executions     []execpeers.Row
 	MailboxEnabled bool
 	MailboxNative  bool
+	// ExecutionsUnavailable: Executions could not be read, so a worker's own
+	// process is not folded away.
+	ExecutionsUnavailable bool
 }
 
 // Build joins sessions, owners and registry entries into PeerRecords. It is
@@ -217,6 +225,7 @@ func Build(in BuildInput) []PeerRecord {
 	entryRecords := buildEntryRecords(in, consumed)
 	records = append(records, entryRecords...)
 	records = foldExecutions(in, records)
+	withholdPossibleWorkers(in, records)
 
 	// Context usage is keyed by CC session id, which every cc Agent carries
 	// (full entry info and the owner-only fallback alike), so the lookup is
@@ -238,6 +247,25 @@ func Build(in BuildInput) []PeerRecord {
 	}
 
 	return records
+}
+
+// withholdPossibleWorkers makes the row of every process that may be a worker
+// undeliverable while the executions could not be read. A tmux session's row
+// is no exception: it is matched to a process by session id alone, which a
+// worker of the same conversation shares.
+func withholdPossibleWorkers(in BuildInput, records []PeerRecord) {
+	if !in.ExecutionsUnavailable {
+		return
+	}
+	maybe := map[int]bool{}
+	for _, e := range in.Entries {
+		maybe[e.PID] = e.maybeWorker()
+	}
+	for i := range records {
+		if r := &records[i]; r.Deliverable && r.Agent != nil && maybe[r.Agent.PID] {
+			r.Deliverable, r.Reason = false, ReasonExecutionsUnavailable
+		}
+	}
 }
 
 // foldExecutions adds one row per execution and keeps one row per session id
