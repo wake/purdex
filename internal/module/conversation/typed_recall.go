@@ -24,7 +24,7 @@ import (
 // own deadline (a client disconnect does not stop them); nothing read within the budget is outcome unknown (recall_empty).
 // client_msg_id is required (400 bad_client_msg_id otherwise). Every answer after Up is recorded under the key session code +
 // tmux instance + client_msg_id (typed_recall_ledger.go) and replayed before the owner is resolved: at most one Up per id.
-// Mod owner required (no keys fallback).
+// Mod owner required (no keys fallback). While the queue still shows a row the last recall brought back: 429 busy.
 
 type recallRequest struct {
 	ClientMsgID          string `json:"client_msg_id"`
@@ -107,6 +107,11 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// The transcript has not caught up with the last recall: Up on the now empty input would bring up history.
+	if m.taken.pending(again.SessionID, queued, tune.now()) {
+		refuse(w, http.StatusTooManyRequests, "busy")
+		return
+	}
 	switch {
 	case hidden > notices || !allUser(queued):
 		refuse(w, http.StatusConflict, "recall_unsupported") // Up was not measured with a peer's text or another harness item
@@ -152,6 +157,7 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			m.stages.recallIDs(again.SessionID, ids, tune.now())
+			m.taken.put(again.SessionID, named, tune.now())
 		}
 		writeTyped(w, status, a)
 	}

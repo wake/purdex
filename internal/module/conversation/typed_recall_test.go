@@ -400,6 +400,7 @@ func TestRecall_LedgerIsBoundToTheSession(t *testing.T) {
 	re.mod.td.sessions = tTwoSessions{tInst}
 	re.popped = "a-private"
 	re.ok(t, re.recall("r1"), "a-private")
+	appendRows(t, re.path, queueRow("popAll", "a-private"), queueRow("enqueue", "b-own")) // same conversation: the pop is written
 	re.popped = "b-own"
 	b := `{"client_msg_id":"r1","expected_tmux_instance":"` + tInst + `"}`
 	w := re.post("/api/sessions/"+tCode+"b/recall", b)
