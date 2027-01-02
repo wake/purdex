@@ -85,25 +85,18 @@ export class WindowManager {
 
     let crashes = 0
     let asking = false
-    let loadedAt = performance.now()
-    const lasted = () => performance.now() - loadedAt >= CRASH_LOOP_MS
-    const loaded = () => {
-      if (lasted()) crashes = 0
-      loadedAt = performance.now()
-    }
-    const reload = () => {
-      loaded()
-      this.loadSPA(win)
-    }
+    let upSince: number | undefined // of the page there is; none from a crash until the next one has taken over
+    const lasted = () => upSince !== undefined && performance.now() - upSince >= CRASH_LOOP_MS
     win.webContents.on('render-process-gone', (_event, details) => {
       console.error(`[WindowManager] renderer crashed: ${details.reason}`)
+      crashes = lasted() ? 0 : crashes + 1
+      upSince = undefined
       // Not inside the event: loading a page there takes the whole App down (Electron 41).
       setImmediate(() => {
         if (win.isDestroyed()) return
         this.onPageGone?.(win)
         if (asking) return
-        crashes = lasted() ? 0 : crashes + 1
-        if (crashes < MAX_CRASHES) return reload()
+        if (crashes < MAX_CRASHES) return this.loadSPA(win)
         asking = true
         void this.askAfterCrashes(win).catch((err) => {
           console.error('[WindowManager] could not ask after the crashes:', err)
@@ -112,13 +105,14 @@ export class WindowManager {
           asking = false
           if (!again) return
           crashes = 0
-          reload()
+          this.loadSPA(win)
         })
       })
     })
     // Every way to reload, once the next document has taken over. An error page does too, and says so in its own event (as ReadyWindows).
     win.webContents.on('did-navigate', () => {
-      loaded()
+      if (lasted()) crashes = 0
+      upSince = performance.now()
       this.onPageGone?.(win)
     })
     win.webContents.on('did-fail-provisional-load', (_event, code, _description, _url, isMainFrame) => {

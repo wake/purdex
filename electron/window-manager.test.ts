@@ -178,6 +178,12 @@ describe('WindowManager stops reloading a page that keeps crashing', () => {
     const wins = [wm.createWindow(), wm.createWindow()]
     const loads = (i = 0) => created[i].loadURL.mock.calls.length - 1 // but the first
     const emit = (event: string, i = 0, ...args: unknown[]) => { for (const [name, fn] of created[i].on.mock.calls) if (name === event) fn({}, ...args) }
+    // A page takes over as soon as it is asked for, or `slow` ms later.
+    const nav = { slow: 0 }
+    for (const [i, c] of created.entries()) {
+      emit('did-navigate', i)
+      c.loadURL.mockImplementation(async () => { if (nav.slow) setTimeout(() => emit('did-navigate', i), nav.slow); else emit('did-navigate', i) })
+    }
     /** Crashes `after` ms from now. */
     const crash = async (after = 0, i = 0) => {
       await vi.advanceTimersByTimeAsync(after)
@@ -185,7 +191,7 @@ describe('WindowManager stops reloading a page that keeps crashing', () => {
       await vi.advanceTimersByTimeAsync(1)
     }
     const answer = async (response: number) => { answers.shift()!(response); await vi.advanceTimersByTimeAsync(0) }
-    return { wins, loads, emit, crash, answer, showMessageBox }
+    return { wins, loads, emit, crash, answer, showMessageBox, nav }
   }
   afterEach(() => { vi.useRealTimers() })
 
@@ -216,6 +222,20 @@ describe('WindowManager stops reloading a page that keeps crashing', () => {
     expect([loads(), showMessageBox.mock.calls.length]).toEqual([4, 0])
     emit('did-navigate')
     await crash(5000)
+    expect(showMessageBox).toHaveBeenCalledTimes(1)
+  })
+
+  it('the time a page took to load is not time it lasted', async () => {
+    const { crash, nav, showMessageBox } = setup()
+    nav.slow = 15_000
+    await crash(); await crash(15_100); await crash(15_100)
+    expect(showMessageBox).toHaveBeenCalledTimes(1)
+  })
+
+  it('a page that never came up counts, however long it took', async () => {
+    const { crash, nav, showMessageBox } = setup()
+    nav.slow = 60_000
+    await crash(); await crash(15_000); await crash(15_000)
     expect(showMessageBox).toHaveBeenCalledTimes(1)
   })
 
