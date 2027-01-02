@@ -5,7 +5,10 @@ import type { HeaderRow, QueueEntry } from './send-queue'
 
 // The daemon's echo pairing window (internal/promptq/echo.go): a row may be stamped this long before the hand-out.
 export const ECHO_BEFORE_MS = 2000
-const tooLate = (e: QueueEntry, at: number): boolean => e.stage?.entered_at !== undefined && at > e.stage.entered_at + ROW_AFTER_ENTER_MS
+const tooLate = (e: QueueEntry, at: number): boolean => {
+  const from = e.stage?.entered_at ?? e.lost?.from // the ledger's loss takes the stage, not what was learnt from it
+  return from !== undefined && at > from + ROW_AFTER_ENTER_MS
+}
 /** The row stamped `at`, taken for the entry's by a guess, is not: the daemon names another, or the Enter time rules it out. */
 export const ruledOut = (e: QueueEntry, at: number): boolean => e.stage?.queue_at === undefined ? tooLate(e, at) : e.stage.queue_at !== at
 

@@ -216,10 +216,18 @@ export class SendNowIntent {
       for (const e of list) {
         if (e.rush && whereIs(e, mode, now) === 'out') { delete e.rush; changed = true }
       }
-      if (!this.asking) this.handOver(list)
+      if (!this.asking && this.handOver(list)) changed = true
       // a row gone from the line takes its mark; so does one a marked message (or one that moved on) claims
       const marks = stillListed(this.marks, without(this.rows, [...claimsOf(list.filter((e) => e.rush)), ...this.host.spent()]))
-      if (marks.length !== this.marks.length) { this.marks = marks; changed = true }
+      if (marks.length !== this.marks.length) {
+        // the claim may be a guess like any other: the press comes back to the row if it is given up
+        const claimed = list.filter((e) => e.rush === 'wait').flatMap((of) => claimsOf([of]).map((r) => ({ ...r, of })))
+        for (const m of this.marks) {
+          if (m.rush === 'wait' && !marks.includes(m)) this.guesses.push(...claimed.filter((c) => c.at === m.at && c.text === m.text))
+        }
+        this.marks = marks
+        changed = true
+      }
       if (changed) this.host.emit()
       this.launch(now)
       this.arm(now)
@@ -229,15 +237,21 @@ export class SendNowIntent {
     this.host.pump()
   }
 
-  /** A message given up, or one whose row is another send's after all, leaves the press to that row. One that was read had it as its own. */
-  private handOver(list: readonly QueueEntry[]): void {
+  /** A message given up, or one whose row is another send's after all, leaves the press (and the busy retries used) to that row. One that was read had it as its own. */
+  private handOver(list: readonly QueueEntry[]): boolean {
+    const before = this.marks.length
     this.guesses = this.guesses.filter(({ of, text, at }) => {
       const here = list.includes(of)
       const over = !here || of.rush !== 'wait'
-      if (ruledOut(of, at) || (over && here && of.stage?.stage !== 'read')) this.marks.push({ text, at, rush: 'wait' })
-      else return !over
-      return false
+      if (ruledOut(of, at) || (over && here && of.stage?.stage !== 'read')) {
+        const mark = { text, at, rush: 'wait' as const }
+        this.marks.push(mark)
+        if (this.batch.has(of)) this.batch.add(mark)
+        return false
+      }
+      return !over
     })
+    return this.marks.length > before
   }
 
   private launch(now: number): void {

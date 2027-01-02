@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { SendQueue, UNDO_MS, clearAllSendQueues } from './send-queue'
 import type { SendNowOutcome, SendOutcome, SendPort } from './send'
-import type { Stage } from './types'
+import type { Stage, UserItem } from './types'
 
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(1_000_000) })
 afterEach(() => { vi.useRealTimers(); clearAllSendQueues() })
@@ -12,6 +12,7 @@ const ENTER = 1_001_500
 const LATE = ENTER + 10_001
 const WAY_MS = 60_000
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+const live = () => ({ items: [], stages: {}, shownRows: [], rawRows: [], queueCut: false, coveredFrom: Infinity, live: true, linked: true })
 const row = (at: number) => [{ text: 'hi', at }]
 
 /** A message handed out, its Enter time not known, that took the row at `at` for its own. */
@@ -22,7 +23,7 @@ async function rig(at = LATE) {
   }
   const q = new SendQueue(port)
   q.setStagesMode(true)
-  q.setEvidence({ items: [], stages: {}, shownRows: [], rawRows: [], queueCut: false, coveredFrom: Infinity, live: true, linked: true })
+  q.setEvidence(live())
   const answers: Array<(o: SendNowOutcome) => void> = []
   const run = vi.fn(() => new Promise<SendNowOutcome>((resolve) => { answers.push(resolve) }))
   const id = q.enqueue('hi')
@@ -57,7 +58,7 @@ describe('send now on a row the App took for its own message', () => {
     const r = await rig()
     await r.press()
     r.stage('entered', { entered_at: ENTER })
-    r.q.setEvidence({ items: [], stages: {}, shownRows: [], rawRows: [], queueCut: false, coveredFrom: Infinity, live: true, linked: true })
+    r.q.setEvidence(live())
     await wait(0)
     await r.show(row(LATE))
     await wait(WAY_MS)
@@ -117,6 +118,68 @@ describe('send now on a row the App took for its own message', () => {
     await r.show(row(LATE))
     await wait(1000)
     expect(r.run).toHaveBeenCalledTimes(2)
+  })
+
+  // two messages of one text, each taking the row in turn; the order of the stage and the queue line is the two ways the driver can report them
+  it.each([['the queue line in the same turn', false], ['a judge in between', true]])('goes out for a row two messages took one after the other (%s)', async (_name, between) => {
+    const r = await rig()
+    const b = r.q.enqueue('hi')
+    await wait(UNDO_MS)
+    const [a] = r.q.entries().map((e) => e.id)
+    const st = (id: string, entered_at?: number): Stage => ({ client_msg_id: id, stage: 'entered', at: ENTER, entered_at })
+    await r.press()
+    const late = async (stages: Record<string, Stage>) => {
+      r.q.setStages(stages)
+      if (between) { r.q.setEvidence(live()); await wait(0) }
+      await r.show(row(LATE))
+    }
+    await late({ [a]: st(a, ENTER), [b]: st(b) })
+    expect(r.q.entries().map((e) => !!e.matched)).toEqual([false, true])
+    await late({ [a]: st(a, ENTER), [b]: st(b, ENTER) })
+    expect(r.q.entries().map((e) => !!e.matched)).toEqual([false, false])
+    await wait(2 * WAY_MS)
+    expect(r.run).toHaveBeenCalledTimes(1)
+  })
+
+  it('goes out for the row when the Enter time came unwatched and the ledger lost the message, found read on return', async () => {
+    const r = await rig()
+    await r.press()
+    r.q.setEvidence(null)
+    r.stage('entered', { entered_at: ENTER })
+    r.q.setStages({})
+    const item: UserItem = { type: 'user', id: 'u1', at: ENTER + 1, index: 0, text: 'hi', source: 'user' }
+    r.q.setEvidence({ ...live(), items: [item] })
+    await r.show(row(LATE))
+    expect(r.q.entries()).toEqual([])
+    expect(r.run).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the busy retries used when the row takes over', async () => {
+    const r = await rig()
+    await r.press()
+    r.stage('queued')
+    await r.show(row(LATE))
+    const busy = () => r.answer({ kind: 'refused', reason: 'busy' })
+    await busy()
+    r.stage('read', { entered_at: ENTER })
+    await r.show(row(LATE))
+    for (const ms of [1000, 2000, 4000]) { await wait(ms); await busy() }
+    expect(r.run).toHaveBeenCalledTimes(4)
+    expect(r.q.takeSendNowNotice()).toEqual({ kind: 'refused', reason: 'busy' })
+    await wait(WAY_MS)
+    expect(r.run).toHaveBeenCalledTimes(4)
+  })
+
+  it('tells the screen when the row takes the mark, the message still on its way', async () => {
+    const r = await rig()
+    await r.press()
+    r.stage('entered', { entered_at: ENTER })
+    r.q.setHeaderQueue(row(LATE))
+    const on = vi.fn()
+    r.q.subscribe(on)
+    await wait(0)
+    expect(on).toHaveBeenCalled()
+    expect(r.q.previewHeaderQueue(row(LATE)).rushed).toEqual(row(LATE))
   })
 
   it('is not run for a row that was the message\'s own and is listed a moment after it was read', async () => {
