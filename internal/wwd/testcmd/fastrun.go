@@ -28,9 +28,10 @@ func runFast(ctx context.Context, o Options, task *manifest.Task, req fastlane.R
 		req.TeeStdout, req.TeeStderr = o.Stdout, o.Stderr
 	}
 	req.AllowEnv = o.Args.Env
-	for _, name := range o.Args.Env {
+	// by its place, not by the word: a token typed by mistake can be a valid variable name
+	for i, name := range o.Args.Env {
 		if !slices.ContainsFunc(o.Env, func(kv string) bool { return strings.HasPrefix(kv, name+"=") }) {
-			fmt.Fprintf(o.Stderr, "pdx test: --env %s: not set in this environment\n", name)
+			fmt.Fprintf(o.Stderr, "pdx test: --env #%d: not set in this environment\n", i+1)
 		}
 	}
 	// The run's files stay after the command: the log path is printed, and wwd's sweep removes old ones.

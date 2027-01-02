@@ -136,11 +136,19 @@ func TestEnvFlagPassesTheVariableToARunHere(t *testing.T) {
 	}
 }
 
-func TestEnvFlagForAVariableThatIsNotSetSaysSoAndRuns(t *testing.T) {
+// The word may be a token typed by mistake that happens to be a valid variable name: the warning gives its place, not the word.
+func TestEnvFlagForAVariableThatIsNotSetSaysWhichOneAndRuns(t *testing.T) {
+	const typed = "ghp_fake00000000"
 	g := &fakeGate{}
-	code, _, errOut := run(t, Options{Args: args(t, "--env", "NOPE_TOKEN", "one-file", "a.test.ts"), API: &fakeAPI{}, Gate: g, Env: fakeEnv()})
-	if code != 0 || g.calls != 1 || !strings.Contains(errOut, "--env NOPE_TOKEN: not set in this environment") {
-		t.Errorf("code %d, gate calls %d, or nothing is said about NOPE_TOKEN", code, g.calls)
+	code, out, errOut := run(t, Options{Args: args(t, "--env", "FAKE_TOKEN", "--env", typed, "one-file", "a.test.ts"), API: &fakeAPI{}, Gate: g, Env: fakeEnv()})
+	if code != 0 || g.calls != 1 {
+		t.Errorf("code %d, gate calls %d", code, g.calls)
+	}
+	if !strings.Contains(errOut, "--env #2: not set in this environment") || strings.Contains(errOut, "--env #1") {
+		t.Error("the warning does not name the second --env alone")
+	}
+	if strings.Contains(out+errOut, typed) {
+		t.Error("the output repeats the word given to --env")
 	}
 }
 
