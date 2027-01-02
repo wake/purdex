@@ -89,6 +89,7 @@ type Module struct {
 	paneLocks      sidLocks     // by tmux pane id, the typed route only (taken before the session lock)
 	keysSeen       keysLedger   // ids typed blind (no mod)
 	recalls        recallLedger // answers of recall requests that pressed Up (K-1b)
+	taken          recallTaken  // rows a recall brought back that the feed may still list as queued
 	sendNows       recallLedger // answers of send-now requests that pressed the keys (MS2-2), keyed like recalls
 	stages         stageLedger  // where each sent client_msg_id is on its way to the transcript
 	ready          atomic.Bool  // Init succeeded (Status)

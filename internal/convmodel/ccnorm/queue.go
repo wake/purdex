@@ -245,12 +245,23 @@ func (n *Normalizer) hideQueue() { n.queue, n.maybeMissing = nil, true }
 func (n *Normalizer) clearQueue() { n.queue, n.maybeMissing = nil, false }
 
 // HiddenQueued is how many harness entries the header hides (task notifications, reminders…). Recall (K-1b) refuses
-// unless it is zero. Contentless entries are hidden too but not counted: Up was measured to leave one (a peer message)
-// queued.
+// when one of them is not a task notification: only those were measured to stay queued on Up (#4672). Contentless
+// entries are hidden too but not counted: Up was measured to leave one (a peer message) queued.
 func (n *Normalizer) HiddenQueued() int {
 	c := 0
 	for _, q := range n.queue {
 		if q.Source == QueuedSystem && !q.bare {
+			c++
+		}
+	}
+	return c
+}
+
+// QueuedNotices is how many of the hidden entries are task notifications.
+func (n *Normalizer) QueuedNotices() int {
+	c := 0
+	for _, q := range n.queue {
+		if q.notice {
 			c++
 		}
 	}

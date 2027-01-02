@@ -17,14 +17,14 @@ import (
 
 // POST /api/sessions/{code}/recall (K-1b; plan I5/I6, spec §2 step 0): take the messages waiting in Claude Code's queue back
 // out of the TUI. Up on an EMPTY input pops the person's queued messages joined by one "\n" (each trailing-whitespace trimmed); a peer's
-// stays queued (2.1.358, #4669). The check,
+// stays queued, and so does a task notification (2.1.358, #4669, #4672). The check,
 // Up and the read are not atomic, so a person typing meanwhile is possible: only a read that EQUALS that join is ours; it is
 // cleared with clear_if(that text) and answered 200 {text}. Any other non-empty read (a draft, history, a cut text) is
 // 409 recall_mismatch with no clear and no text: the terminal is left as it is. After Up the reads and the clear run on their
 // own deadline (a client disconnect does not stop them); nothing read within the budget is outcome unknown (recall_empty).
 // client_msg_id is required (400 bad_client_msg_id otherwise). Every answer after Up is recorded under the key session code +
 // tmux instance + client_msg_id (typed_recall_ledger.go) and replayed before the owner is resolved: at most one Up per id.
-// Mod owner required (no keys fallback).
+// Mod owner required (no keys fallback). While the queue still shows a row the last recall brought back: 429 busy.
 
 type recallRequest struct {
 	ClientMsgID          string `json:"client_msg_id"`
@@ -101,16 +101,26 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusConflict, "no_owner")
 		return
 	}
-	queued, hidden, ok := m.queuedOf(w, r.Context(), again.SessionID, m.observeStages) // the ledger looks first, to name the rows
+	notices, cut := 0, false
+	queued, hidden, ok := m.queuedOf(w, r.Context(), again.SessionID, m.observeStages, // the ledger looks first, to name the rows
+		func(_ string, e *convfeed.Entry) {
+			h := e.Header()
+			notices, cut = h.QueuedNotices, h.QueueCut
+		})
 	if !ok {
 		return
 	}
-	switch {
-	case len(queued) == 0 && hidden == 0:
-		refuse(w, http.StatusConflict, "nothing_queued")
+	// The transcript has not caught up with the last recall: Up on the now empty input would bring up history.
+	if m.taken.pending(again.SessionID, queued, tune.now()) {
+		refuse(w, http.StatusTooManyRequests, "busy")
 		return
-	case hidden > 0 || !allUser(queued):
-		refuse(w, http.StatusConflict, "recall_unsupported") // a harness item beside them is not measured (#4672)
+	}
+	switch {
+	case hidden > notices || !allUser(queued) || (cut && hidden > 0): // a lost row may be anything: no notice exemption
+		refuse(w, http.StatusConflict, "recall_unsupported") // Up was not measured with a peer's text or another harness item
+		return
+	case len(queued) == 0:
+		refuse(w, http.StatusConflict, "nothing_queued")
 		return
 	}
 	want := joinQueued(queued)
@@ -150,6 +160,7 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			m.stages.recallIDs(again.SessionID, ids, tune.now())
+			m.taken.put(again.SessionID, named, tune.now())
 		}
 		writeTyped(w, status, a)
 	}

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { GitReview, GitStatus } from '../../lib/git-review/api'
 import { changesKey, clearAllChanges } from '../../lib/git-review/changes-memory'
 import { clearAllReviews, refreshReview } from '../../lib/git-review/review-memory'
@@ -85,6 +85,39 @@ describe('the review line in the changes panel', () => {
   })
 })
 
+describe('a Gitea pull request in the changes panel', () => {
+  const t = (k: string) => useI18nStore.getState().t(k)
+  beforeEach(() => {
+    gitStatus.mockImplementation(async () => status()) // a new object per answer, as a real fetch gives
+    gitReview.mockResolvedValue({ ...review, provider: 'gitea' })
+  })
+
+  it('is asked again by the refresh button, not by switching the range', async () => {
+    mount()
+    await screen.findByText('Add the thing')
+    fireEvent.click(screen.getByRole('button', { name: 'origin/main' }))
+    await screen.findByRole('button', { name: 'feat' }) // the other range's list is in
+    expect(gitStatus).toHaveBeenCalledTimes(2)
+    expect(gitReview).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: t('changes.refresh') }))
+    await waitFor(() => expect(gitReview).toHaveBeenCalledTimes(2))
+  })
+})
+
+describe('an answer for another branch', () => {
+  it('is not shown, and the next list asks again', async () => {
+    gitStatus.mockImplementation(async () => status())
+    gitReview.mockResolvedValueOnce({ ...review, provider: 'gitea', branch: 'other' })
+    mount()
+    await waitFor(() => expect(gitReview).toHaveBeenCalledTimes(1))
+    await act(async () => {})
+    expect(screen.queryByText('Add the thing')).toBeNull()
+    gitReview.mockResolvedValue({ ...review, provider: 'gitea', branch: status().branch })
+    fireEvent.click(screen.getByRole('button', { name: 'origin/main' }))
+    await screen.findByText('Add the thing')
+  })
+})
+
 describe('the feedback preview in the changes panel', () => {
   const feedback = { provider: 'github', pr: { number: 12, url: 'https://x/12' }, checks: [{ name: 'lint', url: '', log: 'boom', log_truncated: false }], checks_omitted: 0, threads: [], threads_omitted: 0 }
   const adapter: DeckAdapter = { kind: 'terminal', canSend: () => true, recall: false, port: () => ({ interrupt: async () => ({ kind: 'accepted' }), submit: async () => ({ kind: 'accepted' }) }), upload: null }
@@ -134,5 +167,11 @@ describe('the feedback preview in the changes panel', () => {
 describe('the feedback words', () => {
   it.each(['button', 'send', 'cancel', 'empty', 'ready'])('%s is in both language files', (k) => {
     for (const f of [en, zhTW] as Array<Record<string, string>>) expect(f[`changes.review.feedback.${k}`]?.length).toBeGreaterThan(0)
+  })
+})
+
+describe('the pull request error words', () => {
+  it.each(['cli_unauthenticated', 'rate_limited'])('%s names no one provider, in both language files', (k) => {
+    for (const f of [en, zhTW] as Array<Record<string, string>>) expect(f[`changes.review.error.${k}`]).not.toMatch(/\bgh\b|GitHub| gh /)
   })
 })

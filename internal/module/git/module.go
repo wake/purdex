@@ -48,13 +48,14 @@ type Module struct {
 	flights map[string]*flight
 	snaps   []snapshot // oldest first
 
-	gh           ghRunner
-	ghSem        chan struct{}
-	ghWait       time.Duration
-	now          func() time.Time
-	reviews      map[string]*reviewEntry
-	reviewMax    int
-	limitedUntil time.Time // no gh before this (a rate limit)
+	gh        ghRunner
+	tea       *teaRunner
+	ghSem     chan struct{}
+	ghWait    time.Duration
+	now       func() time.Time
+	reviews   map[string]*reviewEntry
+	reviewMax int
+	gate      gate
 }
 
 // snapshot is what the latest status of a (root, scope) listed; the file endpoint reads only what it names (spec 3.3).
@@ -73,7 +74,12 @@ type flight struct {
 func New() *Module {
 	m := &Module{sem: make(chan struct{}, maxRequests), slotWait: slotWait, timeout: reqDeadline, flights: map[string]*flight{},
 		ghSem: make(chan struct{}, maxGH), ghWait: ghSlotWait, now: time.Now, reviews: map[string]*reviewEntry{}, reviewMax: reviewMax}
-	m.gh.paused = m.ghPaused
+	now := func() time.Time { return m.now() } // tests replace m.now
+	m.gate.now = now
+	m.gh.paused = func() bool { return m.gate.admit(githubServer, 0) != nil }
+	m.gh.limited = func() { m.gate.limited(githubServer, rateBackoff) }
+	m.tea = &teaRunner{now: now, limited: m.gate.limited,
+		admit: func(server string) error { return m.gate.admit(server, teaPerMinute) }}
 	return m
 }
 

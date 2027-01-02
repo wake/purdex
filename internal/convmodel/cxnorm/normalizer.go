@@ -145,6 +145,9 @@ func (n *Normalizer) Header() (string, *convmodel.Usage, []convmodel.Queued) { r
 // HiddenQueued is 0: a rollout has no queue.
 func (n *Normalizer) HiddenQueued() int { return 0 }
 
+// QueuedNotices is 0: a rollout has no queue.
+func (n *Normalizer) QueuedNotices() int { return 0 }
+
 // QueueCut is false: a rollout has no queue.
 func (n *Normalizer) QueueCut() bool { return false }
 

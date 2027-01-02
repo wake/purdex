@@ -2,8 +2,11 @@ package conversation
 
 import (
 	"net/http"
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/wake/purdex/internal/convmodel/ccnorm"
 )
 
 // recallLedger remembers the answer of a recall that pressed Up: in memory, 24 h, bounded. The key binds the answer to the
@@ -60,3 +63,47 @@ func (l *recallLedger) put(key string, status int, a typedAnswer, now time.Time)
 	}
 	l.m[key] = recallRow{status, a, now}
 }
+
+// recallTaken: by session id, the rows each recent recall brought back, which the transcript may not show as popped yet.
+type recallTaken struct {
+	mu sync.Mutex
+	m  map[string][]takenSet
+}
+
+type takenSet struct {
+	rows  []recalledRow
+	until time.Time
+}
+
+// pending reports that the queue shows a row taken from sid within recallTakenTTL. It forgets nothing: a look that misses
+// the rows (a transcript being rewritten or moved) does not show that the pop was written.
+func (t *recallTaken) pending(sid string, queue []ccnorm.Queued, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.ContainsFunc(t.m[sid], func(s takenSet) bool {
+		return now.Before(s.until) && slices.ContainsFunc(queue, func(q ccnorm.Queued) bool {
+			return slices.ContainsFunc(s.rows, func(r recalledRow) bool { return r.At == q.At && r.Text == trimQueued(q.Text) })
+		})
+	})
+}
+
+// put adds one recall's rows and drops every session's expired ones.
+func (t *recallTaken) put(sid string, rows []recalledRow, now time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.m == nil {
+		t.m = map[string][]takenSet{}
+	}
+	for id, sets := range t.m {
+		if sets = slices.DeleteFunc(sets, func(s takenSet) bool { return !now.Before(s.until) }); len(sets) == 0 {
+			delete(t.m, id)
+		} else {
+			t.m[id] = sets
+		}
+	}
+	t.m[sid] = append(t.m[sid], takenSet{rows, now.Add(recallTakenTTL)})
+}
+
+// recallTakenTTL: in 9 measured Ups popAll reached the transcript within 4 s (Claude Code 2.1.358, idle host); the rest is
+// room for a loaded one. Past it the rows are forgotten, so a transcript that never updates cannot block recall for good.
+const recallTakenTTL = 30 * time.Second

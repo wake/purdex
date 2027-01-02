@@ -38,9 +38,9 @@ func TestParseRemote(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			host, owner, repo, ok := parseRemote(c.url)
+			ri, ok := parseRemote(c.url)
 			assert.Equal(t, c.ok, ok)
-			assert.Equal(t, [3]string{c.host, c.owner, c.repo}, [3]string{host, owner, repo})
+			assert.Equal(t, [3]string{c.host, c.owner, c.repo}, [3]string{ri.host, ri.owner, ri.repo})
 		})
 	}
 }
@@ -63,7 +63,7 @@ func TestRemote_OriginAndBranch(t *testing.T) {
 	gitIn(t, d, "remote", "add", "origin", "https://FAKE-TOKEN-do-not-leak@github.com/o/r.git")
 	got, err := remoteOf(t, d)
 	require.NoError(t, err)
-	assert.Equal(t, remoteInfo{host: "github.com", owner: "o", repo: "r", branch: "main"}, got)
+	assert.Equal(t, remoteInfo{host: "github.com", owner: "o", repo: "r", branch: "main", scheme: "https"}, got)
 
 	gitIn(t, d, "checkout", "-q", "--detach")
 	got, err = remoteOf(t, d)
