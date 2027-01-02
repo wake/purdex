@@ -240,6 +240,7 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/subagents/{agent_id}", m.handleSubagent)
 	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/prompts", m.handlePrompts)
 	mux.HandleFunc("POST /api/conversations/{provider}/{session_id}/search", m.handleSearch) // admin only; the query is in the body
+	mux.HandleFunc("POST /api/conversations/{provider}/{session_id}/opened", m.handleOpened) // what the App saw (load_opened.go); not a device route
 	mux.HandleFunc("GET /ws/conversations/{provider}/{session_id}", m.handleWS)
 	mux.HandleFunc("POST /api/conversations/{provider}/{session_id}/submit", m.handleSubmit) // through the session's mod (U3-0b); not a device route
 	mux.HandleFunc("POST /api/conversations/{provider}/{session_id}/interrupt", m.handleInterrupt)

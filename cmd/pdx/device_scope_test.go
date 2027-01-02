@@ -142,6 +142,7 @@ func TestDeviceScope_RealDaemonRoutes(t *testing.T) {
 		{"GET", "/api/conversations/claude/sid/git/status"}, {"GET", "/api/conversations/claude/sid/git/worktrees"}, {"GET", "/api/conversations/claude/sid/git/file"}, {"GET", "/api/conversations/claude/sid/git/review"}, {"GET", "/api/conversations/claude/sid/git/review/feedback"}, // what an agent changed is the admin's until a phone has the screen
 		{"GET", "/api/conversations/claude/7e7f214b-c4e3-48cd-ab15-62a3471bd4fd/prompts"}, // the person's own messages: the admin's, not a phone's
 		{"POST", "/api/conversations/claude/7e7f214b-c4e3-48cd-ab15-62a3471bd4fd/search"}, // transcript search: the admin's, not a phone's
+		{"POST", "/api/conversations/claude/7e7f214b-c4e3-48cd-ab15-62a3471bd4fd/opened"}, // the App's load measurement: iOS sends none
 		{"GET", "/api/journal"}, {"GET", "/api/journal/tasks"}, {"GET", "/api/journal/roadmap"}, {"PUT", "/api/journal/confirm"}, {"GET", "/api/journal/members"}, // so is the journal
 	} {
 		assert.True(t, forbidden(callWith(t, c, r.method, r.path, tok, nil)), "%s %s", r.method, r.path)
@@ -164,6 +165,7 @@ func TestDeviceScope_RealDaemonRoutes(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, callWith(t, c, "GET", "/api/slash-commands?session=x", "", nil).Code, "no token")
 	// The admin is not scoped.
 	assert.False(t, forbidden(callWith(t, c, "GET", "/api/config", "t", nil)))
+	assert.Equal(t, http.StatusNoContent, callWith(t, c, "POST", "/api/conversations/claude/7e7f214b-c4e3-48cd-ab15-62a3471bd4fd/opened", "t", map[string]any{"view": "deck", "ms": 1, "outcome": "shown"}).Code)
 	for _, p := range []string{"/api/pool/hosts/air26/observations", "/api/pool/hosts/air26/undeclared"} {
 		assert.False(t, forbidden(callWith(t, c, "GET", p, "t", nil)), "the admin reaches %s", p)
 	}
