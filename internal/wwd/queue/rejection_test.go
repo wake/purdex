@@ -58,6 +58,12 @@ func TestTheWordAnOldWorkerCutIsMasked(t *testing.T) {
 	assert.Equal(t, whole, maskRejection(whole), "a text that was not cut has no such word")
 }
 
+// The line is gone through once, however many places the cut may be at: this runs while the queue is locked for writing.
+func TestALineOfManyPlacesIsGoneThroughOnce(t *testing.T) {
+	line := "deps_install_failed: the dependencies (key k) failed to install 2 times in a row on this host" + strings.Repeat(": a", 2000)
+	assert.Less(t, testing.AllocsPerRun(5, func() { maskRejection(line) }), 200.0)
+}
+
 // The refusal of a key that failed a moment ago quotes nothing: its key stays.
 func TestTheKeyOfAnInstallNotTriedAgainStays(t *testing.T) {
 	line := "deps_install_failed: the dependencies (key " + strings.Repeat("a1", 32) + ") failed to install 2 times in a row on this host; not tried again before 12:00:00"

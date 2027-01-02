@@ -26,8 +26,8 @@ const (
 	maxRejection = 64 << 10
 )
 
-// cutUserinfo is the rest of a URL up to its @, wherever the cut went through it: in the scheme, in the //, or after them.
-var cutUserinfo = regexp.MustCompile(`^[^/\s]*/{0,2}[^/\s]*@`)
+// cutUserinfo is what follows a ": " when it is the rest of a URL up to its @, wherever the cut went through it: in the scheme, in the //, or after them.
+var cutUserinfo = regexp.MustCompile(`: [^/\s]*/{0,2}[^/\s]*@`)
 
 func maskRejection(line string) string {
 	if !strings.HasPrefix(line, installFailed) {
@@ -38,15 +38,16 @@ func maskRejection(line string) string {
 		return redact.Text(line)
 	}
 	// where the output begins is not told, and JSON may have made it longer: every ": " with that much after it may be the place
-	for i := 0; ; {
-		j := strings.Index(said[i:], ": ")
-		if j < 0 || len(said)-(i+j+2) < oldCut {
-			break
+	var b strings.Builder
+	done := 0
+	for _, m := range cutUserinfo.FindAllStringIndex(said, -1) {
+		if start := m[0] + len(": "); len(said)-start >= oldCut {
+			b.WriteString(said[done:start] + redact.Mask + "@")
+			done = m[1]
 		}
-		i += j + 2
-		said = said[:i] + cutUserinfo.ReplaceAllString(said[i:], redact.Mask+"@")
 	}
-	return head + installSaid + redact.Text(said)
+	b.WriteString(said[done:])
+	return head + installSaid + redact.Text(b.String())
 }
 
 // maskSummary is the summary of a result as it is kept; the caller's own is not changed.
