@@ -236,6 +236,7 @@ daemon 依 origin 的主機決定 provider，用主機上 `gh` 目前的登入�
 
 **第 7 期，Gitea。** 同一個 `…/git/review` 契約，`provider: "gitea"`，其餘欄位不變（沒有任何 check 時不帶 `checks`；能力名不變）。由 `tea api` 提供（只讀的固定路徑，登入留在 `tea` 手上，與 GitHub 那一半用 `gh api` 是同一種做法）。daemon 不自己拿權杖、不自己連 Gitea。
 
+- **feedback（送回 agent）**：同一個 `…/git/review/feedback` 契約。先問這個 PR 的 review，再對**最新 5 個有行內留言**、已送出的 review（新舊依 review 編號）各問一次留言（依序，任何一個失敗整個失敗；一次合計 30 秒）。一串是同一個 review、同一個檔案、同一側、同一行；最早那一則有 `resolver` 就是已解決、不列；`outdated` 一律 `false`。失敗的 check 只給名稱與連結，**不給 log**（`log` 是空字串）。
 - **怎麼認出 Gitea**：`github.com` 照舊走 `gh`。其他主機看 `tea logins ls --output json`（快取 60 秒）：https 的 origin 要主機與 port 都和登入的 `url` 相同（沒寫 port 是 443）；ssh 的 origin 主機和登入的 `ssh_host` 或 `url` 的主機相同。`url` 不是 `https://` 的登入不算；相符的登入指向不同的 `url` 時不猜；同一個 `url` 的多個帳號取 `default`。請求一律送到那個登入的 `url`。
 - **不支援**：沒有相符的登入、沒裝 `tea`、清單讀不出來，都回 `remote_unsupported`（不回 `cli_missing`）。
 - **頻率**：每台伺服器任意 60 秒內最多啟動 12 次 `tea api`，超過回 `rate_limited`（不排隊、不啟動暫停）。**上限算的是 `tea` 的啟動次數，不是 HTTP 請求數**（轉址與 `tea` 自己更新 OAuth 權杖的請求 daemon 看不到）。收到 429 就暫停那台伺服器，照 `Retry-After`（秒數或日期，夾在 1 分鐘到 1 小時之間），沒有就 15 分鐘；任何失敗都不自動重試。GitHub 與各台 Gitea 的暫停各自獨立。

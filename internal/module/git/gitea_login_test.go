@@ -3,7 +3,6 @@ package git
 import (
 	"context"
 	"encoding/json"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -162,17 +161,4 @@ func TestGiteaLogin_GitHubNeverAsksTea(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "github", ri.provider)
 	assert.Equal(t, 0, execs(t, teaDir))
-}
-
-// Until the Gitea feedback exists nothing but the login list may run for it, whatever the branch and its pull request.
-func TestFeedback_GiteaIsNotSupportedYet(t *testing.T) {
-	m, d, teaDir, _ := giteaModule(t, "https://git.example.invalid/o/r", step{out: loginJSON(giteaLogin("work", "https://git.example.invalid", "", "true"))})
-	check := func(rec *httptest.ResponseRecorder) {
-		assert.Equal(t, 404, rec.Code, rec.Body.String())
-		assert.Equal(t, "remote_unsupported", errCode(t, rec))
-	}
-	check(askFeedback(m, context.Background()))
-	gitIn(t, d, "checkout", "-q", "--detach")
-	check(askFeedback(m, context.Background()))
-	assert.Equal(t, 1, execs(t, teaDir))
 }
