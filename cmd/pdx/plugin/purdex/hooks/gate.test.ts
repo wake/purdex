@@ -396,12 +396,16 @@ const EXPORT_NOT_COUNTED = [
   'A=1 || export X=1; go test ./x',
   'A=1 && export X=1; go test ./x',
   'false && export X=1 && A=1; go test ./x',
+  // a quote in a comment, or an escaped one in $'…', pairs with a later one: what lies between is not quoted
+  "false && export X=1 && A=1 # it's\nA='b' go test ./x",
+  "false && export X=1 && A=$'it\\'s'; B='b' go test ./x",
 ]
 for (const typed of EXPORT_NOT_COUNTED) {
   test(`an export that may not have reached the run is not named: ${JSON.stringify(typed)}`, async ($, on) => {
     const r = rig(on, entryAnswer({ 'go test ./x': GO_PKG }), () => BASH_OK, ENTRY_ON)
     await bash($, typed)
-    expect(r.ran[0].command).toBe(typed.replace('go test ./x', "'pdx' test go-pkg ./x"))
+    const own = typed.match(/([AB])='b' go test/)?.[1]
+    expect(r.ran[0].command).toBe(typed.replace('go test ./x', `'pdx' test ${own ? `--env ${own} ` : ''}go-pkg ./x`))
   })
 }
 
