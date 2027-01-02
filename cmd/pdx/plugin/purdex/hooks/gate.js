@@ -264,6 +264,10 @@ async function withDeadline($, work) {
 // a word that needs no quoting in a shell
 const word = (s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(String(s)) ? String(s) : sq(s))
 
+// unquoted is the text without what is quoted or escaped, where an operator joins nothing and a $ before the closing quote begins nothing; the
+// beginning of a $'…' stays. With a # it is the text as it came: a comment's quotes pair with nothing, and reading too much only names fewer.
+const unquoted = (s) => (s.includes('#') ? s : s.replace(/(\$(?:\\\n)*')|'[^']*'|"(?:[^"\\]|\\.)*"|\\./gs, '$1'))
+
 // entryCandidates are the commands of a call that the entry is asked about, in order, with where each stands in the text and the
 // directory it runs in as far as `cd` words say (a relative one is pdx's to resolve from the session's directory), and a key naming
 // the command and that directory. ok is false when the directory cannot be known: a cd the hook cannot read, or a command that is
@@ -279,7 +283,7 @@ export function entryCandidates(command) {
   let cded = false // a cd has changed the directory: from here on only `&&` carries it
   let prevEnd = 0
   // what stands in backticks is read as words, so a piece of a value could pass for a name; in $'…' a quote is read as closing one that it does not
-  const names = !/`|\$(?:\\\n)*'/.test(command)
+  const names = !command.includes('`') && !/\$(?:\\\n)*'/.test(unquoted(command))
   // names of the exports that surely ran in this shell: `held` through `;`, a newline and `&&`; `chained` (an export that itself
   // follows `&&`) only while `&&` goes on. After a control word no more are counted.
   let held = []
@@ -290,10 +294,7 @@ export function entryCandidates(command) {
     if (cded && !/^\s*&&(\s|$)/.test(command.slice(prevEnd, c.at))) ok = false
     // how this command is reached from the one before: anything else than `&&`, `;` or a newline is not to be told
     const first = prevEnd === 0
-    // (its quoted and escaped text left out: an operator in there joins nothing; with a comment, whose quotes
-    // pair with nothing, it stays, which can only name fewer)
-    const raw = command.slice(prevEnd, c.at)
-    const gap = (raw.includes('#') ? raw : raw.replace(/'[^']*'|"(?:[^"\\]|\\.)*"|\\./gs, '')).replace(/^(?:[ \t]|\\\n)+/, '')
+    const gap = unquoted(command.slice(prevEnd, c.at)).replace(/^(?:[ \t]|\\\n)+/, '')
     const link = gap.includes('|') ? 'unknown' : gap.startsWith('&&') || (first && gap.includes('&&')) ? 'and' : first || /^[;\n]/.test(gap) ? 'seq' : 'unknown'
     // `&& A=1; `: a segment of assignments alone stood between, and the `&&` ended with it
     if (link !== 'and' || /[;\n]/.test(gap.replace(/^&&\s*/, ''))) chained = []
