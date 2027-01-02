@@ -32,10 +32,14 @@ func findManifest(cwd string) (root string, m *manifest.Manifest, err error) {
 	}
 	for dir := filepath.Clean(cwd); ; dir = filepath.Dir(dir) {
 		if st, err := os.Stat(dir); err == nil && os.SameFile(st, want) {
-			return dir, m, nil
+			root = dir // the outermost one: a link in the repository to its own root is a link on the way, not the root (#4698)
 		}
 		if dir == filepath.Dir(dir) {
-			return "", nil, fmt.Errorf("%s is a link into %s", cwd, top)
+			break
 		}
 	}
+	if root == "" {
+		return "", nil, fmt.Errorf("%s is a link into %s", cwd, top)
+	}
+	return root, m, nil
 }
