@@ -239,6 +239,8 @@ func classifyReplyDrop(env ipeers.Envelope, replier ipeers.PeerRecord, detail st
 		code = ipeers.ErrProxyToProxy
 	case len(env.UnknownRegistryFiles) > 0:
 		code, outDetail = ipeers.ErrNotReady, detailInventoryPartial
+	case replier.Reason == ipeers.ReasonExecutionsUnavailable:
+		code = ipeers.ErrNotReady
 	}
 	return code, outDetail
 }

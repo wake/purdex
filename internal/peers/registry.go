@@ -45,6 +45,7 @@ type registryFile struct {
 	Name       string `json:"name"`
 	NameSource string `json:"nameSource"`
 	Status     string `json:"status"`
+	Entrypoint string `json:"entrypoint"`
 }
 
 // Entry is one live Claude Code session found in the registry.
@@ -59,7 +60,14 @@ type Entry struct {
 	ProcStart  string // raw registry string, e.g. "Sun Sep 13 15:22:36 2026"
 	Version    string
 	Status     string // "idle" | "busy" | ""
+	Entrypoint string // "cli" for a terminal, "sdk-cli" for `claude -p`, "" when not said
 	IsProxy    bool   // set from Liveness.Info's Argv (D9); false when Info is nil
+}
+
+// maybeWorker reports whether e's process could be an execution's: a worker is
+// a `claude -p`, and so is one a person runs by hand.
+func (e Entry) maybeWorker() bool {
+	return e.Entrypoint == "" || strings.HasPrefix(e.Entrypoint, "sdk-")
 }
 
 // TmuxSessionName returns the text before the first ':' in Tmux, or "" if
@@ -450,6 +458,7 @@ func ReadRegistryDiag(dir string, live Liveness) (entries []Entry, diag Diagnosi
 			ProcStart:  wire.ProcStart,
 			Version:    wire.Version,
 			Status:     wire.Status,
+			Entrypoint: wire.Entrypoint,
 			IsProxy:    isProxy,
 		})
 	}
