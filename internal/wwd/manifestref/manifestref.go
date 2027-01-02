@@ -18,6 +18,7 @@ import (
 
 	"github.com/wake/purdex/internal/execstat"
 	"github.com/wake/purdex/internal/gitenv"
+	"github.com/wake/purdex/internal/redact"
 	"github.com/wake/purdex/internal/wwd/clones"
 )
 
@@ -78,7 +79,7 @@ func (s *Source) run(ctx context.Context, dir string, args ...string) ([]byte, e
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(errb.String()))
+		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, redact.Text(strings.TrimSpace(errb.String())))
 	}
 	return out.Bytes(), nil
 }
