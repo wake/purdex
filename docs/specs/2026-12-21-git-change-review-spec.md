@@ -101,7 +101,7 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 - 環境：`gitenv.Clean` 加 `GIT_OPTIONAL_LOCKS=0`（不寫 index）、`GIT_NO_LAZY_FETCH=1`（partial clone 不連網）、`LC_ALL=C`。
 - 固定參數：`--no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null`；`diff` 另加 `--no-ext-diff --no-textconv --no-color --no-relative --ignore-submodules=dirty`；`status` 另加 `--ignore-submodules=dirty`。
 - **repo 自帶的 filter 不執行**：先以 `git config --show-scope -z --get-regexp '^filter\.'` 找出 scope 是 `local` 或 `worktree` 的 filter 名稱，再以 `GIT_CONFIG_COUNT`／`KEY`／`VALUE` 把它們的 `clean`、`smudge`、`process` 設成空字串、`required` 設成 `false`。使用者自己全域設定的 filter（例如 LFS）照常：命令是主機的使用者寫的，repo 只能選用、不能定義；全部停掉會讓 LFS 檔案整批誤報成已修改。
-- 每個請求從取得名額起算共 10 秒，涵蓋它的所有 git 行程，不依賴客戶端斷線；daemon 自己讀檔案時在檔案之間與讀完之後檢查期限，單一次檔案系統呼叫停不掉（§9）；stdout 上限 8 MiB，超過就停掉行程（status 視為截斷）。stderr 只進 daemon log 的前 500 bytes，不進回應。
+- 每個請求從取得名額起算共 10 秒，涵蓋它的所有 git 行程，不依賴客戶端斷線；daemon 自己讀檔案時在檔案之間與讀完之後檢查期限，單一次檔案系統呼叫停不掉（§9）；stdout 上限 8 MiB，超過就停掉行程（status 視為截斷）。stderr 不進回應，也不進 daemon log（內容可能含 origin 的網址與權杖）；log 只記子指令名稱與結束碼。
 - 全模組同時最多 2 個請求在跑 git，排隊最多 5 秒，超過回 `busy`。相同的 `(工作目錄, scope)` status 請求正在跑時共用同一個結果，等的人不占名額；鍵不用 root，因為取得 root 就要先跑 git、先占名額（同一個 repo 不同子目錄的兩個對話因此各跑各的）。
 
 一次 status 是 5～7 個行程、一次 file 是 4 個行程（遇到上面說的衝突檔多一個）。**daemon 自己不輪詢、不監看檔案**，只在 App 來問的時候跑（§4.3）。
