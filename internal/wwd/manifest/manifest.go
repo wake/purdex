@@ -410,7 +410,12 @@ func checkInside(root, p string) error {
 	return nil
 }
 
-func checkPackage(p string) error {
+// CheckPackage is what may stand for {packages} on a command line; a worker asks it before it builds one. ./... is taken by its exact
+// words: the character after ./ is otherwise one a name begins with, so that nothing like .. or a flag gets through.
+func CheckPackage(p string) error {
+	if p == "./..." {
+		return nil
+	}
 	if !pkgPatternRe.MatchString(p) && !strings.HasPrefix(p, "./") {
 		return fmt.Errorf("package %q is not a package pattern", p)
 	}
