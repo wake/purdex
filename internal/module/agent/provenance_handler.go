@@ -113,15 +113,7 @@ func (m *Module) resolveSessionOwner(ctx context.Context, code string) (PaneOwne
 // `join-pane` mid-walk, the clock read after it, and "a partial walk is not
 // an answer".
 func (m *Module) resolveSessionOwnerErr(ctx context.Context, code string) (PaneOwner, bool, error) {
-	if m.frames == nil || m.tmux == nil || code == "" {
-		return PaneOwner{}, false, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, provenanceTimeout)
-	defer cancel()
-
-	pass := m.NewOwnerPass(nil)
-	pass.Resolve(ctx, code)
-	res := pass.Confirm(ctx)[code]
+	res, _ := m.sessionPass(ctx, code)
 	if res.Err != nil {
 		return PaneOwner{}, false, res.Err
 	}
