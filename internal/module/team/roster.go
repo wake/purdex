@@ -134,9 +134,7 @@ func (m *Module) buildRoster() (team.Roster, error) {
 				return team.RosterSession{SessionID: mr.SessionID, Ref: mr.Ref, Address: alias + "/" + mr.Ref,
 					Title: mr.Title, TmuxSession: mr.TmuxSession, TmuxInstance: storedInstance(mr.TmuxSession, mr.TmuxInstance)}
 			}, mr.Ref, alias)
-			if s.Live {
-				s.TmuxInstance = gen.of(origins[mr.SessionID])
-			}
+			gen.seat(&s, origins[mr.SessionID])
 			s.Model, s.Effort = mr.Model, mr.Effort // what it was spawned with
 			s.Context = m.sessionContext(mr.SessionID, mr.Usage)
 			s.FreshHandoff = freshOf(fresh, mr.SessionID)
@@ -177,9 +175,7 @@ func freshOf(fresh map[string]team.RelayFreshHalf, sessionID string) *team.Relay
 // persisted is the lead reading the sweeper stored on the team row.
 func (m *Module) rosterLead(t team.Team, origins map[string]team.Origin, alias string, persisted *team.MemberContext, gen *generationMemo) team.RosterSession {
 	s := rosterSession(origins, t.LeadSessionID, func() team.RosterSession { return m.leadStoredSession(t, alias) }, t.LeadRef, alias)
-	if s.Live {
-		s.TmuxInstance = gen.of(origins[t.LeadSessionID])
-	}
+	gen.seat(&s, origins[t.LeadSessionID])
 	s.Context = m.sessionContext(t.LeadSessionID, persisted) // a lead has no spawn model / effort
 	return s
 }
