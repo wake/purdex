@@ -107,6 +107,18 @@ describe('send now on a row the App took for its own message', () => {
     expect(r.run).toHaveBeenCalledTimes(1)
   })
 
+  it('the busy retry goes out for the row when the message was read meanwhile', async () => {
+    const r = await rig()
+    await r.press()
+    r.stage('queued')
+    await r.show(row(LATE))
+    await r.answer({ kind: 'refused', reason: 'busy' })
+    r.stage('read', { entered_at: ENTER })
+    await r.show(row(LATE))
+    await wait(1000)
+    expect(r.run).toHaveBeenCalledTimes(2)
+  })
+
   it('is not run for a row that was the message\'s own and is listed a moment after it was read', async () => {
     const r = await rig(ENTER + 300)
     await r.press()
