@@ -94,7 +94,7 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusConflict, "owner_changed")
 		return
 	}
-	if !m.paneIsUnique(w, r, td, again) {
+	if _, ok := m.paneIsUnique(w, r, td, again); !ok {
 		return
 	}
 	if !td.q.HasOwner(again.SessionID) {

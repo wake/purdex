@@ -1,10 +1,12 @@
 package conversation
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 
 	"lab.protype.tw/wake/nexen/account"
 
@@ -82,23 +84,8 @@ func (m *Module) handleSlashCommands(w http.ResponseWriter, r *http.Request) {
 			opts.Sources = ""
 		}
 	}
-	// never ask in the daemon's own directory
-	if opts.Cwd == "" {
-		unavailable()
-		return
-	}
-	var err error
-	if opts.Bin, err = m.claudeBin(); err != nil {
-		unavailable()
-		return
-	}
-	if opts.Env, err = account.BuildAgentEnv(nil); err != nil {
-		unavailable()
-		return
-	}
-	answer, err := m.slash.Get(r.Context(), m.lifetime(), opts)
-	if err != nil {
-		log.Printf("[conversation] %v", err) // carries nothing the CLI printed
+	answer, ok := m.askCommands(r.Context(), opts)
+	if !ok {
 		unavailable()
 		return
 	}
@@ -113,6 +100,35 @@ func (m *Module) handleSlashCommands(w http.ResponseWriter, r *http.Request) {
 		out.Models = append(out.Models, slashModelJSON{Value: model.Value, Name: model.Name, Efforts: append([]string{}, model.Efforts...)})
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+// askCommands is the CLI's own list for opts.Cwd (Bin and Env are filled in here); false when it cannot be had.
+func (m *Module) askCommands(ctx context.Context, opts slashcmds.Options) (slashcmds.Answer, bool) {
+	var none slashcmds.Answer
+	if opts.Cwd == "" { // never ask in the daemon's own directory
+		return none, false
+	}
+	var err error
+	if opts.Bin, err = m.claudeBin(); err != nil {
+		return none, false
+	}
+	if opts.Env, err = account.BuildAgentEnv(nil); err != nil {
+		return none, false
+	}
+	answer, err := m.slash.Get(ctx, m.lifetime(), opts)
+	if err != nil {
+		log.Printf("[conversation] %v", err) // carries nothing the CLI printed
+		return none, false
+	}
+	return answer, true
+}
+
+// terminalAllows reports that the terminal in cwd may be sent the command of exactly this name. Without the list, or once
+// the caller has gone (the reset route types on past that), nothing is allowed.
+func (m *Module) terminalAllows(ctx context.Context, cwd, name string) bool {
+	answer, ok := m.askCommands(ctx, slashcmds.Options{Cwd: cwd, Sources: slashcmds.SourcesUser})
+	return ok && ctx.Err() == nil && slices.ContainsFunc(slashcmds.Allowed(answer.Commands, slashcmds.Terminal),
+		func(c slashcmds.Command) bool { return c.Name == name })
 }
 
 // claudeBin is nex.claude_bin, else claude on the PATH.

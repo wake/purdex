@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/wake/purdex/internal/module/agent"
 	"github.com/wake/purdex/internal/promptq"
+	"github.com/wake/purdex/internal/slashcmds"
 	"github.com/wake/purdex/internal/tmux"
 )
 
@@ -18,6 +20,9 @@ import (
 //
 // Order: validate the body, answer a known id from the ledgers (a replay is correct even if the session vanished), resolve
 // the session and owner, take the pane lock then the session lock, re-resolve everything under the locks, then send.
+//
+// A slash command is typed only when the terminal's list allows it (asked before the locks), into the same run in the same
+// directory, while it is idle, and only through the mod.
 
 type sessionSubmitRequest struct {
 	Text                 string `json:"text"`
@@ -69,10 +74,17 @@ func (m *Module) sessionSubmit(w http.ResponseWriter, r *http.Request, reset boo
 		fail(w, http.StatusBadRequest, "bad_reset")
 		return
 	}
-	text, code := sanitizePrompt(in.Text) // the one sanitiser; a slash command or a "!" line is refused in both modes
+	text, code := cleanPrompt(in.Text)
+	if code == "" && (text[0] == '!' || slashcmds.PersonOnly(text)) {
+		code = "needs_terminal"
+	}
 	if code != "" {
 		fail(w, http.StatusBadRequest, code)
 		return
+	}
+	name, slash := slashcmds.Name(text)
+	if slash {
+		text = text[strings.IndexByte(text, '/'):] // only white space and joiners come before it
 	}
 	text = padTrailingBackslash(text)
 	if len(text) > maxPromptBytes { // the padding can push an exactly-at-limit text over: the limit applies to what goes out
@@ -98,6 +110,12 @@ func (m *Module) sessionSubmit(w http.ResponseWriter, r *http.Request, reset boo
 	}
 	owner, ok := m.resolveClaudeOwner(w, r, td, scode, in.ExpectedSessionID)
 	if !ok {
+		return
+	}
+	if slash && !m.terminalAllows(r.Context(), owner.Cwd, name) { // before the locks: asking can take seconds
+		if !m.answerKnown(w, td, in.ClientMsgID, tune) { // another request of the id may have sent it meanwhile
+			fail(w, http.StatusBadRequest, "needs_terminal")
+		}
 		return
 	}
 	// From here the message is followed (stage received); the handler's answer decides its last stage. A replay answered under
@@ -135,7 +153,12 @@ func (m *Module) sessionSubmit(w http.ResponseWriter, r *http.Request, reset boo
 	// This request is the one that sends: it owns the id's stages from here (an earlier request of the same id that gave up
 	// waiting for the locks, or is still waiting, can no longer overwrite them).
 	tok = m.stages.claim(owner.SessionID, in.ClientMsgID, text, tune.now())
-	if !m.paneIsUnique(w, r, td, again) {
+	confirmed, ok := m.paneIsUnique(w, r, td, again)
+	if !ok {
+		return
+	}
+	if slash && !(sameRun(owner, again) && sameRun(owner, confirmed)) { // the list that allowed the command was that run's
+		refuse(w, http.StatusConflict, "owner_changed")
 		return
 	}
 	light := m.lightOf(again)
@@ -143,15 +166,14 @@ func (m *Module) sessionSubmit(w http.ResponseWriter, r *http.Request, reset boo
 		refuse(w, http.StatusConflict, "waiting")
 		return
 	}
-	if reset {
-		if !td.q.HasOwner(again.SessionID) { // only the mod can see the composer: keys mode would append to an unseen draft
-			refuse(w, http.StatusConflict, "no_owner_yet")
-			return
-		}
-		if promptq.HasAttachment(in.ExpectedInput) {
-			refuse(w, http.StatusConflict, "input_has_attachment")
-			return
-		}
+	// Only the mod can see the composer: keys mode would append to an unseen draft, and turn a command into a message.
+	if (reset || slash) && !td.q.HasOwner(again.SessionID) {
+		refuse(w, http.StatusConflict, "no_owner_yet")
+		return
+	}
+	if reset && promptq.HasAttachment(in.ExpectedInput) {
+		refuse(w, http.StatusConflict, "input_has_attachment")
+		return
 	}
 	// A scrolled pane would swallow the Enter: say so before anything is typed, not after (the Enter's own guard stays).
 	readyCtx, cancelReady := context.WithTimeout(r.Context(), tune.readyFor) // the locks are held: a hung tmux must not keep them
@@ -178,8 +200,16 @@ func (m *Module) sessionSubmit(w http.ResponseWriter, r *http.Request, reset boo
 		refuse(w, http.StatusConflict, reason)
 		return
 	}
-	c := &typedCtx{stageTok: tok, td: td, id: in.ClientMsgID, text: text, expected: in.ExpectedTmuxInstance, tmuxID: info.TmuxID, owner: again, expect: in.ExpectedInput, reset: reset}
-	if reset || td.q.HasOwner(again.SessionID) {
+	// What a command does in a running turn was not measured. Last before the fill (a reset replaces the draft), and read
+	// fresh: the owner lookup's light may be old.
+	if slash {
+		if st, _ := m.freshLight(again); st != "idle" {
+			refuse(w, http.StatusConflict, "command_needs_idle")
+			return
+		}
+	}
+	c := &typedCtx{stageTok: tok, td: td, id: in.ClientMsgID, text: text, expected: in.ExpectedTmuxInstance, tmuxID: info.TmuxID, owner: again, expect: in.ExpectedInput, reset: reset, slash: slash}
+	if reset || slash || td.q.HasOwner(again.SessionID) {
 		m.fillSubmit(w, r, c, tune)
 		return
 	}
