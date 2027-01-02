@@ -66,7 +66,7 @@ func TestRecall_OnceThePopIsWrittenRecallIsBackToNormal(t *testing.T) {
 }
 
 func TestRecall_TheTakenRowsExpire(t *testing.T) {
-	re, clock := takenEnv(t, "a", queueRowAt("enqueue", "a", 100))
+	re, clock := takenEnv(t, "a", queueRowAt("enqueue", "a  \t", 100)) // matched as Up pops it
 	start := *clock
 	*clock = start.Add(recallTakenTTL - time.Millisecond)
 	errOf(t, re.recall("r2"), 429, "busy")
