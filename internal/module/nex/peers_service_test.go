@@ -206,13 +206,6 @@ func TestExecPeersRows_PageEndsWithCallerOrEngineTimeout(t *testing.T) {
 	}
 }
 
-// P4a lists executions only: the mailbox last hop is not wired, and Send
-// says so instead of pretending to deliver.
-func TestExecPeersSend_NotWiredYet(t *testing.T) {
-	_, err := (&execPeers{m: pxModule(&fakeNexStore{})}).Send(context.Background(), "E1", execpeers.PeerSend{Text: "hi"})
-	require.ErrorIs(t, err, errPeerSendNotWired)
-}
-
 // Init publishes the service once the engine assembled, and MailboxEnabled
 // is the assembled [nex.peer].enabled.
 func TestInitRegistersExecPeers(t *testing.T) {

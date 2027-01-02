@@ -2,7 +2,6 @@ package nex
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -92,14 +91,4 @@ func execPeerRow(e store.Execution) (execpeers.Row, bool) {
 func (p *execPeers) MailboxEnabled() bool {
 	cfg := p.m.opts.Config
 	return cfg != nil && cfg.Peer.Enabled
-}
-
-// errPeerSendNotWired is Send's answer until the mailbox last hop lands
-// (peer mailbox plan P4b): executions are listed and addressable, but nothing
-// is handed to Nexen yet.
-var errPeerSendNotWired = errors.New("nex: peer messages to executions are not wired yet")
-
-// Send is not wired yet (errPeerSendNotWired).
-func (p *execPeers) Send(context.Context, string, execpeers.PeerSend) (execpeers.PeerSendResult, error) {
-	return execpeers.PeerSendResult{}, errPeerSendNotWired
 }

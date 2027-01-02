@@ -36,11 +36,55 @@ type PeerSend struct {
 	FromName, ReplyTo, FromMode, MsgID, Text string
 }
 
-// PeerSendResult is what the mailbox answered: the turn the message opened
-// and whether it ran at once (delivered) or waits (queued).
+// The values of PeerSendResult.Delivery.
+const (
+	DeliveryDelivered = "delivered" // a turn started with the message
+	DeliveryQueued    = "queued"    // it waits behind the running turn
+	// DeliveryUncertain: the execution may have the message, and sending it
+	// again could have it read twice.
+	DeliveryUncertain = "delivery_uncertain"
+)
+
+// PeerSendResult is what the mailbox answered for a message it took or may
+// have taken.
 type PeerSendResult struct {
-	TurnID   string
-	Delivery string // delivered | queued
+	TurnID   string // "" when it could not be learned
+	Delivery string // Delivery* above
+	// Reason is the engine's code for an uncertain delivery (held,
+	// not_started, ...), "" when it gave none.
+	Reason string
+}
+
+// SendErrorKind classifies a message the mailbox did not hand to the
+// execution (spec §4.2's error table).
+type SendErrorKind string
+
+const (
+	SendDisabled   SendErrorKind = "disabled"
+	SendQueueFull  SendErrorKind = "queue_full"
+	SendInvalid    SendErrorKind = "invalid"
+	SendGone       SendErrorKind = "gone"
+	SendCredential SendErrorKind = "credential"
+	SendTurnFailed SendErrorKind = "turn_failed"
+	SendInternal   SendErrorKind = "internal"
+)
+
+// SendError is every error Send returns: the message was not handed to the
+// execution, so sending it again cannot have it read twice. It holds fixed
+// codes only, never the engine's own error text, which may name local paths.
+type SendError struct {
+	Kind   SendErrorKind
+	Detail string // turn_failed_to_launch, execution_archived, ...
+	Reason string // the engine's code for a failed launch (no_inbox, ...), or ""
+	TurnID string // "" when no turn was made
+}
+
+func (e *SendError) Error() string {
+	s := "peer message not delivered: " + e.Detail
+	if e.Reason != "" {
+		s += " (" + e.Reason + ")"
+	}
+	return s
 }
 
 // ExecPeers is what the peers module may do with executions. It has no
@@ -56,6 +100,9 @@ type ExecPeers interface {
 	// MailboxEnabled reports whether the assembled engine accepts peer
 	// messages ([nex.peer].enabled).
 	MailboxEnabled() bool
-	// Send hands m to the execution's peer mailbox.
+	// Send hands m to the execution's peer mailbox and waits for the outcome,
+	// which can take about a minute. Ending ctx does not stop a delivery that
+	// has begun. m.MsgID must be new for every message. Every error is a
+	// *SendError.
 	Send(ctx context.Context, executionID string, m PeerSend) (PeerSendResult, error)
 }

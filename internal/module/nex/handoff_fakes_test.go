@@ -330,6 +330,10 @@ type fakeNexService struct {
 	renewCalls     []renewCall
 	renewErr       error
 
+	peerReqs []execution.PeerRequest
+	peerRes  execution.PeerResult
+	peerErr  error
+
 	// onRecord runs after each call is recorded, outside mu, with the call's
 	// name: the seam that merges these calls with another fake's events into
 	// one ordered timeline (take-to-terminal's resume-before-exit order).
@@ -580,6 +584,14 @@ func (f *fakeNexService) RenewLease(_ context.Context, executionID, leaseID, pri
 	}
 	f.heldLease.ExpiresAt = nowMs() + fakeLeaseTTL
 	return f.heldLease, nil
+}
+
+func (f *fakeNexService) PeerMessage(_ context.Context, req execution.PeerRequest) (execution.PeerResult, error) {
+	f.record("peer_message")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.peerReqs = append(f.peerReqs, req)
+	return f.peerRes, f.peerErr
 }
 
 var _ nexService = (*fakeNexService)(nil)

@@ -87,6 +87,8 @@ CREATE INDEX IF NOT EXISTS peer_names_ref ON peer_names(ref);
   - 同一個 session id 若出現在 tmux session 列（對話已被拿回終端機、執行體正在退出），以終端機為準，不列執行體列。
 - **清單要完整**：Nexen 的 `List` 是分頁的，要走完所有頁（沿用 `conversations_http.go` 的完整遍歷與重複 cursor 防護）。中途失敗 ⇒ 這一輪不列任何執行體列，並標記 `executions_unavailable`；此時地址沒命中回 `not_ready`（503），不回 `peer_not_found`（比照 `lineage_unavailable`）。
 - `deliverable`：本機 Nexen 的 `capabilities.peer_message` 存在 ⇒ true；否則 false，reason `mailbox_disabled`。
+  - 回給**別台主機**的清單，執行體列一律 `deliverable:false`，reason `mailbox_local_only`（信箱沒開時仍是 `mailbox_disabled`），直到跨主機投遞（§5）做完。
+  - 執行體列帶有執行中那一輪的收訊口，只有信箱可以寫它。別台主機送來的訊息與 team 通知（`findTarget`）、經 helper 的回覆（`findReplier`）遇到執行體列一律拒絕，不看 `deliverable`。
 - nex module 透過 service registry 提供這份清單與投遞入口；peers module 在請求時**選擇性**取用（nex 沒開就沒有執行體列，peers 照常運作），不加硬依賴。
 
 ### 4.2 最後一跳
@@ -102,6 +104,9 @@ CREATE INDEX IF NOT EXISTS peer_names_ref ON peer_names(ref);
 | `text` | 原文 |
 
 - 結果對應：`delivered` → `delivered`；`queued` → **新的結果值 `queued`**（CLI 顯示 `sent … → <address> (queued, …)`）。
+- **Nexen 的 `delivered` 有缺口**：寫進收訊口之後才被扣住、沒開始或中途失敗，它一樣回 `delivered`。收到 `delivered` 後讀一次那一輪；`detail` 以 `peer native delivery:` 開頭就改判 `delivery_uncertain`，附原因代碼（`held`、`not_started`…）。只讀一次，讀不到就照 Nexen 的答案。那一輪跑完才發現沒有我們的 `msg_id`（`unconfirmed`）時已經答覆過了，看不到。
+- **能不能重送**只看有沒有寫進去：回錯誤＝沒有送進去，可以再送；`delivery_uncertain`＝可能已送到，不要重送。
+- 等待：投遞正常 0.5～2 秒，最壞約 62 秒。daemon 最多等 15 秒就答覆寄件者 `delivery_uncertain`，投遞在背景跑完（上限 75 秒，關機時結束），最後結果補進稽核紀錄。不自動重送。
 - 錯誤對應（in-process 呼叫拿到的是 Nexen 的 error 值，依 `errors.Is` 判斷；detail 的代碼是 Purdex 自己定的固定字串，名稱比照 Nexen HTTP 碼）：
 
 | Nexen 錯誤 | HTTP | pdx 碼 | detail |
@@ -111,8 +116,9 @@ CREATE INDEX IF NOT EXISTS peer_names_ref ON peer_names(ref);
 | `ErrPeerInvalid`、`store.ErrInvalidMessageText` | 400 | `bad_request` | `peer_message_invalid`／`message_text_invalid` |
 | 執行體已結束／已封存／不存在（列出後才變的競態） | 409 | `target_gone` | `execution_terminal`／`execution_archived`／`execution_not_found` |
 | credential 解析失敗 | 502 | **新碼 `mailbox_error`** | `credential_unavailable` |
-| `ErrTurnFailedToLaunch`／`ErrTurnStalled`（turn 已建立） | 502 | `mailbox_error` | `turn_failed_to_launch`／`turn_stalled`，附 turn id |
-| 其他 | 502 | `mailbox_error` | `internal` |
+| `ErrTurnFailedToLaunch`／`ErrTurnStalled`（turn 已建立） | 502 | `mailbox_error` | `turn_failed_to_launch`／`turn_stalled`，附 turn id；`turn_failed_to_launch` 另附原因代碼（`no_inbox`、`exited`…） |
+| 其他，用 `msg_id` 查不到那一輪 | 502 | `mailbox_error` | `internal` |
+| 其他，查到了或查詢失敗 | 200 | `delivery_uncertain` | 訊息可能已經收下；Nexen 這時不一定帶 turn id，所以要查 |
 
 - 稽核：照現行 `peer_messages` 寫 `out` 列與結果；Nexen 回的 turn id（成功或上表最後兩列）寫進既有的 `native_msg_id` 欄。
 - **自己送自己**：寄件 origin 的 session id 等於目標執行體的 session id ⇒ 400 `self_target`。

@@ -34,6 +34,9 @@ func TestImportBoundary(t *testing.T) {
 		modulePath + "/store":     true,
 		// the projector subscribes to System.Bus (spec 2026-10-08 §3.2)
 		modulePath + "/bus": true,
+		// the sentinels of a login the host cannot use, which PeerMessage's
+		// errors wrap (peer mailbox spec §4.2)
+		modulePath + "/hostcred": true,
 	}
 
 	entries, err := os.ReadDir(".")
@@ -64,7 +67,7 @@ func TestImportBoundary(t *testing.T) {
 				continue
 			}
 			if !allowed[path] {
-				t.Errorf("%s imports %q: only %s and its /api, /config, /sandbox, /execution, /store, /bus subpackages may be imported", name, path, modulePath)
+				t.Errorf("%s imports %q: only %s and its /api, /config, /sandbox, /execution, /store, /bus, /hostcred subpackages may be imported", name, path, modulePath)
 			}
 		}
 	}

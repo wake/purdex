@@ -49,6 +49,10 @@ func clampMode(declared string, allowBypass bool) string {
 // only thing that can still hide a live target is an alive-but-undecodable
 // registry file, which handleDeliver checks separately via
 // env.UnknownRegistryFiles.
+//
+// An execution is never the target, deliverable or not: its row carries the
+// running turn's inbox, and only its mailbox may write there (peer mailbox
+// spec §4.2).
 func findTarget(records []ipeers.PeerRecord, to ipeers.WireTo) (rec ipeers.PeerRecord, detail string) {
 	detail = "no live cc session with that agent_session_id"
 	for _, rec := range records {
@@ -57,6 +61,8 @@ func findTarget(records []ipeers.PeerRecord, to ipeers.WireTo) (rec ipeers.PeerR
 			continue
 		}
 		switch {
+		case rec.RowKind == ipeers.RowKindExecution:
+			detail = "session is not deliverable: " + ipeers.ReasonMailboxLocalOnly
 		case a.PID != to.PID:
 			detail = "pid does not match the live session"
 		case a.ProcStart != to.ProcStart:
