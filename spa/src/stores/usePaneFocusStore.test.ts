@@ -3,6 +3,9 @@ import { usePaneFocusStore, installPaneFocusCleanup, PANE_FOCUS_CAP } from './us
 import { useTabStore } from './useTabStore'
 import { createTab, type Tab } from '../types/tab'
 
+/** The cleanup looks once the write that caused it has finished (a microtask later). */
+const settle = () => Promise.resolve()
+
 function tab(): Tab {
   return createTab({ kind: 'dashboard' })
 }
@@ -66,7 +69,7 @@ describe('usePaneFocusStore.touch', () => {
 })
 
 describe('usePaneFocusStore cleanup subscription (spec §8.1)', () => {
-  it('closeTab clears the closed tab\'s record', () => {
+  it('closeTab clears the closed tab\'s record', async () => {
     const a = tab()
     const b = tab()
     useTabStore.getState().addTab(a)
@@ -75,11 +78,12 @@ describe('usePaneFocusStore cleanup subscription (spec §8.1)', () => {
     usePaneFocusStore.getState().touch(b.id, 'p2')
 
     useTabStore.getState().closeTab(a.id)
+    await settle()
 
     expect(usePaneFocusStore.getState().recent).toEqual({ [b.id]: ['p2'] })
   })
 
-  it('a wholesale useTabStore.setState that drops two tabs clears both; the surviving tab keeps its record', () => {
+  it('a wholesale useTabStore.setState that drops two tabs clears both; the surviving tab keeps its record', async () => {
     const a = tab()
     const b = tab()
     const c = tab()
@@ -91,11 +95,12 @@ describe('usePaneFocusStore cleanup subscription (spec §8.1)', () => {
 
     // Not through closeTab: a rehydrate / Profile Sync apply replaces the tab world.
     useTabStore.setState({ tabs: { [c.id]: c }, tabOrder: [c.id] })
+    await settle()
 
     expect(usePaneFocusStore.getState().recent).toEqual({ [c.id]: ['pc'] })
   })
 
-  it('a tab-store write that keeps every recorded tab leaves the record object untouched', () => {
+  it('a tab-store write that keeps every recorded tab leaves the record object untouched', async () => {
     const a = tab()
     useTabStore.getState().addTab(a)
     usePaneFocusStore.getState().touch(a.id, 'pa')
@@ -103,16 +108,18 @@ describe('usePaneFocusStore cleanup subscription (spec §8.1)', () => {
 
     useTabStore.getState().addTab(tab())
     useTabStore.getState().setActiveTab(a.id)
+    await settle()
 
     expect(usePaneFocusStore.getState().recent).toBe(before)
   })
 
-  it('installing again replaces the subscription instead of stacking a second one', () => {
+  it('installing again replaces the subscription instead of stacking a second one', async () => {
     const uninstall = installPaneFocusCleanup()
     const a = tab()
     useTabStore.getState().addTab(a)
     usePaneFocusStore.getState().touch(a.id, 'pa')
     useTabStore.getState().closeTab(a.id)
+    await settle()
     expect(usePaneFocusStore.getState().recent).toEqual({})
 
     // With the subscription removed, nothing prunes any more.
@@ -121,6 +128,7 @@ describe('usePaneFocusStore cleanup subscription (spec §8.1)', () => {
     useTabStore.getState().addTab(b)
     usePaneFocusStore.getState().touch(b.id, 'pb')
     useTabStore.getState().closeTab(b.id)
+    await settle()
     expect(usePaneFocusStore.getState().recent).toEqual({ [b.id]: ['pb'] })
 
     installPaneFocusCleanup()
