@@ -17,6 +17,11 @@ import (
 // (execution/peer_native.go, peerFailureDetail).
 const nativeFailurePrefix = "peer native delivery: "
 
+// handshakeFailurePrefix starts the detail of a turn whose process was
+// started but never reported in (execution/launch.go). A message wrapped in
+// the prompt is written before that, and Nexen still calls it a failed launch.
+const handshakeFailurePrefix = "provider handshake"
+
 // peerSendErrors is spec §4.2's error table: what each of the engine's errors
 // says about a message that was not handed to the execution.
 var peerSendErrors = []struct {
@@ -69,44 +74,67 @@ func (p *execPeers) send(ctx context.Context, executionID string, m execpeers.Pe
 		MsgID:       m.MsgID,
 		Text:        m.Text,
 	})
+	uncertain := execpeers.PeerSendResult{TurnID: r.TurnID, Delivery: execpeers.DeliveryUncertain}
 	if err == nil {
-		res := execpeers.PeerSendResult{TurnID: r.TurnID, Delivery: r.Delivery}
 		switch r.Delivery {
 		case execpeers.DeliveryQueued:
+			return execpeers.PeerSendResult{TurnID: r.TurnID, Delivery: r.Delivery}, nil
 		case execpeers.DeliveryDelivered:
 			// COMPAT(nexen-peer-delivered-gap) revisit:2027-02-01 delete once Nexen's PeerMessage tells these apart
-			// Nexen says delivered for any turn that got a process, also one whose message was then held or never
-			// begun. An unreadable turn leaves Nexen's answer standing.
-			if turn, found, lerr := p.peerTurn(ctx, executionID, m.MsgID); lerr == nil && found {
-				if reason, failed := nativeFailure(turn); failed {
-					res.Delivery, res.Reason = execpeers.DeliveryUncertain, reason
-				}
+			// Nexen says delivered for a turn another call has only claimed, and for one whose message was then held
+			// or never begun. A turn that cannot be read leaves Nexen's answer standing.
+			turn, found, lerr := p.peerTurn(ctx, executionID, m.MsgID)
+			if lerr != nil || !found {
+				return execpeers.PeerSendResult{TurnID: r.TurnID, Delivery: r.Delivery}, nil
 			}
-		default:
-			res.Delivery = execpeers.DeliveryUncertain
+			reason, failed := launchFailure(turn)
+			switch {
+			case notHandedOver(turn):
+				return execpeers.PeerSendResult{}, &execpeers.SendError{Kind: execpeers.SendTurnFailed, Detail: "turn_failed_to_launch", Reason: reason, TurnID: r.TurnID}
+			case !failed && turn.Pid != 0:
+				return execpeers.PeerSendResult{TurnID: r.TurnID, Delivery: r.Delivery}, nil
+			}
+			uncertain.Reason = reason
 		}
-		return res, nil
+		return uncertain, nil
 	}
+	sendErr := &execpeers.SendError{Kind: execpeers.SendInternal, Detail: "internal", TurnID: r.TurnID}
+	listed := false
 	for _, e := range peerSendErrors {
-		if !errors.Is(err, e.err) {
-			continue
+		if errors.Is(err, e.err) {
+			sendErr.Kind, sendErr.Detail, listed = e.kind, e.detail, true
+			break
 		}
-		se := &execpeers.SendError{Kind: e.kind, Detail: e.detail, TurnID: r.TurnID}
-		if errors.Is(err, execution.ErrTurnFailedToLaunch) {
-			if turn, found, lerr := p.peerTurn(ctx, executionID, m.MsgID); lerr == nil && found {
-				se.Reason, _ = nativeFailure(turn)
-			}
-		}
-		return execpeers.PeerSendResult{}, se
 	}
-	// Any other error can come from before or after the message was stored, and
-	// Nexen does not always name the turn: only a lookup that finds none makes
-	// it safe to send again.
+	if listed && r.TurnID == "" {
+		return execpeers.PeerSendResult{}, sendErr // refused before the message was stored
+	}
+	// The message may have been stored, and then another call may have run its
+	// turn whatever the error says; an unlisted error does not always name the
+	// turn. Only the turn itself can say that sending again is safe.
 	turn, found, lerr := p.peerTurn(ctx, executionID, m.MsgID)
-	if lerr == nil && !found {
-		return execpeers.PeerSendResult{}, &execpeers.SendError{Kind: execpeers.SendInternal, Detail: "internal"}
+	switch {
+	case lerr != nil:
+		return uncertain, nil
+	case !found && r.TurnID == "":
+		return execpeers.PeerSendResult{}, sendErr
 	}
-	return execpeers.PeerSendResult{TurnID: turn.ID, Delivery: execpeers.DeliveryUncertain}, nil
+	reason, _ := launchFailure(turn)
+	if listed && notHandedOver(turn) {
+		sendErr.Reason = reason
+		return execpeers.PeerSendResult{}, sendErr
+	}
+	if found {
+		uncertain.TurnID, uncertain.Reason = turn.ID, reason
+	}
+	return uncertain, nil
+}
+
+// notHandedOver reports whether t ended, or was taken back, without its
+// message having reached a process.
+func notHandedOver(t store.Turn) bool {
+	return t.State == "stalled" ||
+		t.State == "done" && t.Pid == 0 && !strings.HasPrefix(t.Detail, handshakeFailurePrefix)
 }
 
 // peerTurn reads the turn msgID opened, also when ctx has already ended: that
@@ -117,8 +145,12 @@ func (p *execPeers) peerTurn(ctx context.Context, executionID, msgID string) (st
 	return p.m.sys.peers.PeerTurnByMsgID(ctx, executionID, msgID)
 }
 
-// nativeFailure is the code of the failed native delivery t ended with.
-func nativeFailure(t store.Turn) (reason string, failed bool) {
+// launchFailure is why t failed around the hand-over of its message, as a
+// fixed code.
+func launchFailure(t store.Turn) (reason string, failed bool) {
+	if strings.HasPrefix(t.Detail, handshakeFailurePrefix) {
+		return "handshake_failed", true
+	}
 	rest, failed := strings.CutPrefix(t.Detail, nativeFailurePrefix)
 	if !failed {
 		return "", false

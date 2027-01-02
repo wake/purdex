@@ -1,6 +1,7 @@
 package nex
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -73,6 +74,7 @@ func TestExecPeersSend_Outcomes(t *testing.T) {
 		return &execpeers.SendError{Kind: kind, Detail: detail, Reason: reason, TurnID: turn}
 	}
 	t1 := execution.PeerResult{TurnID: "T1"}
+	stalled := fakePeerTurns{found: true, turn: store.Turn{ID: "T1", State: "stalled"}}
 	delivered := execution.PeerResult{TurnID: "T1", Delivery: "delivered"}
 	cases := map[string]struct {
 		res       execution.PeerResult
@@ -82,16 +84,23 @@ func TestExecPeersSend_Outcomes(t *testing.T) {
 		wantErr   *execpeers.SendError
 		wantReads int
 	}{
-		"delivered": {res: delivered, turns: fakePeerTurns{found: true, turn: store.Turn{ID: "T1", State: "running"}},
+		"delivered": {res: delivered, turns: fakePeerTurns{found: true, turn: store.Turn{ID: "T1", State: "running", Pid: 7}},
 			want: execpeers.PeerSendResult{TurnID: "T1", Delivery: "delivered"}, wantReads: 1},
 		"delivered, then the turn failed for another reason": {res: delivered,
-			turns: fakePeerTurns{found: true, turn: store.Turn{ID: "T1", State: "done", Detail: "the process died"}},
+			turns: fakePeerTurns{found: true, turn: store.Turn{ID: "T1", State: "done", Pid: 7, Detail: "the process died"}},
 			want:  execpeers.PeerSendResult{TurnID: "T1", Delivery: "delivered"}, wantReads: 1},
 		"delivered, but the native delivery failed": {res: delivered,
-			turns: fakePeerTurns{found: true, turn: store.Turn{ID: "T1", State: "done", Detail: detail}},
+			turns: fakePeerTurns{found: true, turn: store.Turn{ID: "T1", State: "done", Pid: 7, Detail: detail}},
 			want:  execpeers.PeerSendResult{TurnID: "T1", Delivery: "delivery_uncertain", Reason: "held"}, wantReads: 1},
 		"delivered, and the turn cannot be read": {res: delivered, turns: fakePeerTurns{err: errors.New("disk")},
 			want: execpeers.PeerSendResult{TurnID: "T1", Delivery: "delivered"}, wantReads: 1},
+		// Another sender's call can claim this turn: Nexen says delivered from
+		// then on, before there is a process.
+		"delivered, but only claimed": {res: delivered, turns: fakePeerTurns{found: true, turn: store.Turn{ID: "T1", State: "running"}},
+			want: execpeers.PeerSendResult{TurnID: "T1", Delivery: "delivery_uncertain"}, wantReads: 1},
+		"delivered, but the claimed turn never launched": {res: delivered,
+			turns:   fakePeerTurns{found: true, turn: store.Turn{ID: "T1", State: "done", Detail: nativeFailurePrefix + "no_inbox: text"}},
+			wantErr: fail("turn_failed", "turn_failed_to_launch", "no_inbox", "T1"), wantReads: 1},
 		"queued": {res: execution.PeerResult{TurnID: "T1", Delivery: "queued"},
 			want: execpeers.PeerSendResult{TurnID: "T1", Delivery: "queued"}},
 		"an answer this daemon does not know": {res: execution.PeerResult{TurnID: "T1", Delivery: "steered"},
@@ -101,13 +110,26 @@ func TestExecPeersSend_Outcomes(t *testing.T) {
 		"queue full":   {err: wrap(execution.ErrPeerQueueFull), wantErr: fail("queue_full", "peer_queue_full", "", "")},
 		"invalid":      {err: wrap(execution.ErrPeerInvalid), wantErr: fail("invalid", "peer_message_invalid", "", "")},
 		"invalid text": {err: wrap(store.ErrInvalidMessageText), wantErr: fail("invalid", "message_text_invalid", "", "")},
-		"terminal":     {res: t1, err: wrap(store.ErrExecutionTerminal), wantErr: fail("gone", "execution_terminal", "", "T1")},
-		"archived":     {err: wrap(store.ErrExecutionArchived), wantErr: fail("gone", "execution_archived", "", "")},
-		"not found":    {err: wrap(store.ErrNotFound), wantErr: fail("gone", "execution_not_found", "", "")},
-		"no login":     {err: wrap(hostcred.ErrNoCredential), wantErr: fail("credential", "credential_unavailable", "", "")},
-		"expired":      {err: wrap(hostcred.ErrExpired), wantErr: fail("credential", "credential_unavailable", "", "")},
-		"unreadable":   {err: wrap(hostcred.ErrUnreadable), wantErr: fail("credential", "credential_unavailable", "", "")},
-		"stalled":      {res: t1, err: wrap(execution.ErrTurnStalled), wantErr: fail("turn_failed", "turn_stalled", "", "T1")},
+		"terminal": {res: t1, err: wrap(store.ErrExecutionTerminal), turns: stalled,
+			wantErr: fail("gone", "execution_terminal", "", "T1"), wantReads: 1},
+		"terminal, before a turn": {err: wrap(store.ErrExecutionTerminal), wantErr: fail("gone", "execution_terminal", "", "")},
+		"archived":                {err: wrap(store.ErrExecutionArchived), wantErr: fail("gone", "execution_archived", "", "")},
+		"not found":               {err: wrap(store.ErrNotFound), wantErr: fail("gone", "execution_not_found", "", "")},
+		"no login":                {err: wrap(hostcred.ErrNoCredential), wantErr: fail("credential", "credential_unavailable", "", "")},
+		"expired":                 {err: wrap(hostcred.ErrExpired), wantErr: fail("credential", "credential_unavailable", "", "")},
+		"unreadable":              {err: wrap(hostcred.ErrUnreadable), wantErr: fail("credential", "credential_unavailable", "", "")},
+		"stalled": {res: t1, err: wrap(execution.ErrTurnStalled), turns: stalled,
+			wantErr: fail("turn_failed", "turn_stalled", "", "T1"), wantReads: 1},
+		// Unarchived in between, and another call ran the turn.
+		"archived, but the turn ran": {res: t1, err: wrap(store.ErrExecutionArchived),
+			turns: fakePeerTurns{found: true, turn: store.Turn{ID: "T1", State: "running", Pid: 7}},
+			want:  execpeers.PeerSendResult{TurnID: "T1", Delivery: "delivery_uncertain"}, wantReads: 1},
+		"never launched, and the turn cannot be read": {res: t1, err: wrap(execution.ErrTurnFailedToLaunch), turns: fakePeerTurns{err: errors.New("disk")},
+			want: execpeers.PeerSendResult{TurnID: "T1", Delivery: "delivery_uncertain"}, wantReads: 1},
+		// In prompt mode the message is on stdin before the handshake.
+		"never launched, after the handshake began": {res: t1, err: wrap(execution.ErrTurnFailedToLaunch),
+			turns: fakePeerTurns{found: true, turn: store.Turn{ID: "T1", State: "done", Detail: handshakeFailurePrefix + ": EOF"}},
+			want:  execpeers.PeerSendResult{TurnID: "T1", Delivery: "delivery_uncertain", Reason: "handshake_failed"}, wantReads: 1},
 		"never launched": {res: t1, err: wrap(execution.ErrTurnFailedToLaunch),
 			turns:   fakePeerTurns{found: true, turn: store.Turn{ID: "T1", State: "done", Detail: nativeFailurePrefix + "no_inbox: text"}},
 			wantErr: fail("turn_failed", "turn_failed_to_launch", "no_inbox", "T1"), wantReads: 1},
@@ -176,10 +198,14 @@ func init() {
 }
 
 // runFakePeerCLI modes: ok (the message starts a turn), held (it is held for a
-// person), exit (ends before there is an inbox).
+// person), exit (ends before there is an inbox), read (reads the message from
+// stdin, then ends).
 func runFakePeerCLI(mode, sockDir string) {
 	time.AfterFunc(60*time.Second, func() { os.Exit(1) }) // never outlive a dead test
-	if mode == "exit" {
+	if mode == "read" {
+		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+	}
+	if mode == "exit" || mode == "read" {
 		os.Exit(3)
 	}
 	check := func(err error) {
@@ -226,6 +252,7 @@ func TestExecPeersSend_RealEngine(t *testing.T) {
 		wantErr        *execpeers.SendError
 	}{
 		"prompt":                     {delivery: "prompt", want: execpeers.PeerSendResult{Delivery: "delivered"}},
+		"prompt, read, not begun":    {delivery: "prompt", mode: "read", want: execpeers.PeerSendResult{Delivery: "delivery_uncertain", Reason: "handshake_failed"}},
 		"native":                     {delivery: "native", mode: "ok", want: execpeers.PeerSendResult{Delivery: "delivered"}},
 		"native, written, not begun": {delivery: "native", mode: "held", want: execpeers.PeerSendResult{Delivery: "delivery_uncertain", Reason: "held"}},
 		"native, nothing written": {delivery: "native", mode: "exit",
