@@ -262,6 +262,17 @@ func TestGiteaFeedback_ChecksThatChangedAreNotServedFromTheCache(t *testing.T) {
 	assert.Equal(t, 8, execs(t, dir))
 }
 
+func TestGiteaFeedback_ChecksThatOnlyPassedSinceAreNoOtherLookup(t *testing.T) {
+	m, _, dir, clk := giteaFeedback(t, combined(), okJSON([]any{}),
+		twoLogins(), okJSON([]giteaPR{gpr(1, "main")}), combined(gstatus("success", "lint", "")))
+	require.Equal(t, 200, asAdmin(m, context.Background()).Code)
+	clk.add(59 * time.Second)
+	decode(t, askFeedback(m, context.Background()))
+	clk.add(2 * time.Second)
+	decode(t, askFeedback(m, context.Background()))
+	assert.Equal(t, 7, execs(t, dir), "the pull request again, not the reviews")
+}
+
 func TestGiteaFeedback_NoDeadlockBesideAReviewWithOneSlot(t *testing.T) {
 	m, _, dir, _ := giteaFeedback(t, combined(), okJSON([]any{}))
 	m.ghSem <- struct{}{}

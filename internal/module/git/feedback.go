@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"strconv"
 	"time"
@@ -69,8 +70,9 @@ func (m *Module) feedback(ctx context.Context, cwd string) (*Feedback, error) {
 		return emptyFeedback(ri.provider), nil
 	}
 	kind := "feedback:" + strconv.Itoa(rv.PR.Number)
-	if rv.Checks != nil { // other failures (a new commit, a rerun) are another lookup: the answer has them in it
-		kind += fmt.Sprintf(":%d:%q", rv.Checks.Failed, rv.Checks.Failing)
+	if rv.Checks != nil && rv.Checks.Failed > 0 { // other failures (a new commit, a rerun) are another lookup: the answer has them in it
+		shown, omitted := shownFailing(rv.Checks)
+		kind += fmt.Sprintf(":%x", sha256.Sum256(fmt.Appendf(nil, "%d%q", omitted, shown)))
 	}
 	v, err := m.cached(ctx, ri, kind, func() (any, error) {
 		if ri.provider == "gitea" {
