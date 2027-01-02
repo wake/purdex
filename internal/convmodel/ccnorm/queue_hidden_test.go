@@ -9,7 +9,11 @@ func TestQueue_HiddenSystemEntriesAreCounted(t *testing.T) {
 		t.Fatalf("hidden = %d, want 1", got)
 	}
 	feed(t, n, qop(4, "dequeue"), qop(5, "dequeue"))
+	if got := n.HiddenQueued(); got != 1 {
+		t.Fatalf("hidden after dequeues = %d, want the notification still waiting", got)
+	}
+	feed(t, n, qop(6, "dequeue"))
 	if got := n.HiddenQueued(); got != 0 {
-		t.Fatalf("hidden after dequeues = %d", got)
+		t.Fatalf("hidden after the last dequeue = %d", got)
 	}
 }

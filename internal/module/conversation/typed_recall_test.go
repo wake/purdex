@@ -123,6 +123,16 @@ func TestRecall_HappyPathJoinsItemsAndClearsTheInput(t *testing.T) {
 	}
 }
 
+// Measured: Up leaves a contentless (peer) entry queued, so it does not stand in the way.
+func TestRecall_AContentlessEntryDoesNotBlock(t *testing.T) {
+	re := newRecallEnv(t, queueRow("enqueue", ""), queueRow("enqueue", "a"))
+	re.popped = "a"
+	re.ok(t, re.recall(""), "a")
+	if n := re.upCount(); n != 1 {
+		t.Fatalf("Up pressed %d times", n)
+	}
+}
+
 func TestRecall_NoOwnerIsRefusedWithoutKeys(t *testing.T) {
 	re := newRecallEnv(t, queueRow("enqueue", "a"))
 	re.owners.drop()

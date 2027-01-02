@@ -40,7 +40,7 @@ func (l *stageLedger) nameRows(sid string, queue []ccnorm.Queued) []recalledRow 
 }
 
 // recallIDs marks the ids a successful recall named as taken back; any other queued id is left to the next observe. It also ends
-// lossy: the text that came back equalled the rows shown, so none was missing, and the queue is now empty.
+// lossy: the text that came back equalled the rows shown, so none was missing, and no message of the person's is queued now.
 func (l *stageLedger) recallIDs(sid string, ids []string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

@@ -2,6 +2,7 @@ package ccnorm
 
 import (
 	"crypto/sha256"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -12,8 +13,9 @@ import (
 // The queue mirrors Claude Code's own prompt queue (the messages typed or sent
 // while a turn runs, shown grey under the terminal). The rows are
 // {"type":"queue-operation","operation":enqueue|dequeue|remove|popAll,"content":…}.
-// dequeue carries no content, so the FIFO must hold every source (system and
-// peer entries too) or it would pair a dequeue with the wrong entry.
+// dequeue carries no content, so the queue must hold every enqueue (system and peer entries, and the many with no
+// content) or it would pair a dequeue with the wrong entry. It is not FIFO: task notifications go last. Measured with
+// both kinds queued: strict FIFO wrong 1723 of 2055, notifications last wrong 33 of 5554.
 
 const (
 	maxQueueEntries = 50   // internal entries kept; the oldest is dropped past this
@@ -40,6 +42,9 @@ type qEntry struct {
 	Queued
 	full [sha256.Size]byte // whitespace-normalised full content
 	body [sha256.Size]byte // a peer entry's normalised body (the wrapper attributes differ between enqueue and remove)
+
+	bare   bool // stands for an enqueue with no content: hidden, and nothing to match
+	notice bool // a task notification: dequeued after everything else
 }
 
 // queueSource: a trimmed content that opens like an XML-ish tag (`<` and a letter) is the harness's, not the person's;
@@ -49,14 +54,18 @@ func queueSource(content string) string {
 	if strings.HasPrefix(t, peerOpen) {
 		return QueuedPeer
 	}
-	if len(t) > 1 && t[0] == '<' {
-		for _, tag := range harnessTags {
-			if rest, ok := strings.CutPrefix(t[1:], tag); ok && (rest == "" || rest[0] == '>' || rest[0] == '/' || unicode.IsSpace(rune(rest[0]))) {
-				return QueuedSystem
-			}
+	for _, tag := range harnessTags {
+		if opensTag(t, tag) {
+			return QueuedSystem
 		}
 	}
 	return QueuedUser
+}
+
+// opensTag: t (already left-trimmed) starts with this very tag.
+func opensTag(t, tag string) bool {
+	rest, ok := strings.CutPrefix(t, "<"+tag)
+	return ok && (rest == "" || rest[0] == '>' || rest[0] == '/' || unicode.IsSpace(rune(rest[0])))
 }
 
 // harnessTags are the tags Claude Code itself writes at the start of a queued command. user.go already reads bash-input,
@@ -79,6 +88,7 @@ func ShownQueued(text string) string {
 
 func newQEntry(text string, at int64) qEntry {
 	e := qEntry{Queued: Queued{At: at, Source: queueSource(text)}, full: sha256.Sum256([]byte(normSpace(text)))}
+	e.notice = opensTag(strings.TrimLeftFunc(text, unicode.IsSpace), "task-notification")
 	shown := text
 	if e.Source == QueuedPeer {
 		b, name := peerBody(text)
@@ -95,7 +105,18 @@ func newQEntry(text string, at int64) qEntry {
 // removeAt drops entry i.
 func (n *Normalizer) removeAt(i int) { n.queue = append(n.queue[:i:i], n.queue[i+1:]...) }
 
-// queueRemove pairs a remove row with its enqueue: by normalised content, then (peers) by body, then the oldest entry of
+// removeBare drops the oldest contentless entry, if there is one.
+func (n *Normalizer) removeBare() bool {
+	i := slices.IndexFunc(n.queue, func(q qEntry) bool { return q.bare })
+	if i >= 0 {
+		n.removeAt(i)
+	}
+	return i >= 0
+}
+
+// queueRemove pairs a remove row with its enqueue: by normalised content, then (peers) by body, then (notices) the
+// oldest notice: an unmatched notice remove had one queued 33 of 33 times, a peer or user one its own kind 0 of 5037. Then the oldest
+// contentless entry (common, so ahead of the guess that follows), then the oldest entry of
 // the same source class — Claude Code absorbs queued commands in FIFO order. Measured on the 60 largest local
 // transcripts: 1413 of 1428 removes match exactly, 14 of the other 15 match by peer body (the wrapper is re-serialised,
 // e.g. the enqueued one carries a hop-chain attribute), the last one needs the fallback.
@@ -114,6 +135,16 @@ func (n *Normalizer) queueRemove(text string) {
 				return
 			}
 		}
+	}
+	if want.notice {
+		if i := slices.IndexFunc(n.queue, func(q qEntry) bool { return q.notice }); i >= 0 {
+			n.removeAt(i)
+			n.skip("queue:remove-fifo")
+			return
+		}
+	}
+	if n.removeBare() {
+		return
 	}
 	// A user remove with no match falls back only when exactly one user entry is queued: hiding a message that is still
 	// queued is worse than briefly showing a delivered one.
@@ -134,16 +165,35 @@ func (n *Normalizer) queueRemove(text string) {
 	n.skip("queue:remove-unmatched")
 }
 
+// queuePopAll is Up taking messages back into the input: one row per message of the person's, with its exact text (two
+// queued gave two rows, 0-1 ms apart). All 30 local rows carried one message; with notices queued (3 times) none held
+// their text. A peer message stays queued (measured on 2.1.358). A row with no content stands for one contentless entry.
+// A row proves one message left, not an empty queue, so it leaves maybeMissing alone.
+func (n *Normalizer) queuePopAll(l *rawLine) {
+	text, ok := jsonString(l.Content)
+	if !ok {
+		n.removeBare()
+		return
+	}
+	full := newQEntry(text, 0).full
+	if i := slices.IndexFunc(n.queue, func(q qEntry) bool { return q.Source == QueuedUser && q.full == full }); i >= 0 {
+		n.removeAt(i)
+		return
+	}
+	n.queue = slices.DeleteFunc(n.queue, func(q qEntry) bool { return q.Source == QueuedUser })
+}
+
 func (n *Normalizer) queueRow(l *rawLine, op string) {
 	switch op {
 	case "enqueue", "remove":
 		text, ok := jsonString(l.Content)
-		if !ok {
-			n.skip("queue:content")
-			return
-		}
 		if op == "remove" {
-			n.queueRemove(text)
+			switch {
+			case ok:
+				n.queueRemove(text)
+			case !n.removeBare():
+				n.skip("queue:content")
+			}
 			return
 		}
 		if len(n.queue) >= maxQueueEntries {
@@ -151,15 +201,19 @@ func (n *Normalizer) queueRow(l *rawLine, op string) {
 			n.maybeMissing = true
 			n.skip("queue:overflow")
 		}
-		n.queue = append(n.queue, newQEntry(text, l.at))
+		e := qEntry{Queued: Queued{At: l.at, Source: QueuedSystem}, bare: true}
+		if ok {
+			e = newQEntry(text, l.at)
+		}
+		n.queue = append(n.queue, e)
 	case "dequeue":
 		if len(n.queue) == 0 {
 			n.skip("queue:dequeue-empty")
 			return
 		}
-		n.queue = n.queue[1:]
+		n.removeAt(max(slices.IndexFunc(n.queue, func(q qEntry) bool { return !q.notice }), 0)) // all notices: the oldest
 	case "popAll":
-		n.clearQueue()
+		n.queuePopAll(l)
 	default:
 		if len(op) > 64 {
 			op = strings.ToValidUTF8(op[:64], "")
@@ -190,12 +244,13 @@ func (n *Normalizer) hideQueue() { n.queue, n.maybeMissing = nil, true }
 // purpose, its readers only hold back from concluding that a message did not arrive.
 func (n *Normalizer) clearQueue() { n.queue, n.maybeMissing = nil, false }
 
-// HiddenQueued is how many queued entries the header hides (the harness's own: task notifications, reminders…). Recall
-// (K-1b) needs it: Up pops everything the queue holds, so "only user messages are queued" means this is zero.
+// HiddenQueued is how many harness entries the header hides (task notifications, reminders…). Recall (K-1b) refuses
+// unless it is zero. Contentless entries are hidden too but not counted: Up was measured to leave one (a peer message)
+// queued.
 func (n *Normalizer) HiddenQueued() int {
 	c := 0
 	for _, q := range n.queue {
-		if q.Source == QueuedSystem {
+		if q.Source == QueuedSystem && !q.bare {
 			c++
 		}
 	}
