@@ -1,0 +1,40 @@
+package redact
+
+import (
+	"strings"
+	"testing"
+)
+
+// Every value here is made up. A failure names the variable only, never its value.
+func TestSecretEnv(t *testing.T) {
+	long := "/var/folders/ab/c1d2e3f4g5h6i7j8k9l0m1n2o3p4q5r6s7t8u9/T/"
+	for _, c := range []struct {
+		why    string
+		secret bool
+		kvs    []string
+	}{
+		{"a name that contains the word", true, []string{"GITEA_TOKEN=fake", "X_MCP_TOKEN_CODEX=fake", "X_SECRET=fake", "PGPASSWORD=fake",
+			"MYSQL_PASSWD=fake", "GPG_PASSPHRASE=fake", "X_CREDENTIALS=fake", "XAPIKEY=fake", "SESSION_COOKIE=fake", "XBEARER=fake",
+			"SSHPASS=fake", "SLACK_WEBHOOK_URL=fake", "npm_token=fake"}},
+		{"a whole segment of the name", true, []string{"OPENAI_API_KEY=fake", "FAL_KEY=fake", "X_KEYS=fake", "X_PASS=fake",
+			"MYSQL_PWD=fake", "GITHUB_PAT=fake", "NPM_CONFIG__AUTH=fake"}},
+		{"the git configuration set", true, []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=fake", "GIT_CONFIG_VALUE_0=fake",
+			"GIT_CONFIG_PARAMETERS=fake"}},
+		{"a URL with credentials", true, []string{"DATABASE_URL=postgres://u:fake@h/d", "HTTPS_PROXY=http://fake@h",
+			"X_ENDPOINT=HTTPS://fake@h/p"}},
+		{"a secret query parameter", true, []string{"DATABASE_URL=postgresql://h/d?user=u&password=fake", "X_URL=https://h/p?pwd=fake",
+			"X_URL2=https://h/p?a=1&access_token=fake"}},
+		{"a known token format", true, []string{"PLAIN=sk-fake00000000", "PLAIN_BEARER_VALUE=Bearer fake", "PLAIN_GH=ghp_fake00000000",
+			"PLAIN_SLACK=xoxb-fake0000", "PLAIN_AWS=AKIAFAKE000000000000", "PLAIN_PDX=pdxd_fake"}},
+		{"not a secret", false, []string{"PATH=/bin:/usr/bin", "HOME=/Users/u", "PWD=/tmp", "OLDPWD=/tmp", "SSH_AUTH_SOCK=/tmp/agent.1",
+			"GIT_AUTHOR_NAME=t", "GIT_ASKPASS=/bin/true", "GIT_CONFIG_GLOBAL=/dev/null", "GOFLAGS=-mod=mod", "TMPDIR=" + long,
+			"KEYTIMEOUT=1", "X_URL=https://h/p?page=2&q=a", "X_MIRROR=https://h/@scope/pkg", "X_REPO=ssh://git@h/r", "EMPTY="}},
+	} {
+		for _, kv := range c.kvs {
+			if SecretEnv(kv) != c.secret {
+				name, _, _ := strings.Cut(kv, "=")
+				t.Errorf("%s: %s: secret = %v, want %v", c.why, name, !c.secret, c.secret)
+			}
+		}
+	}
+}
