@@ -46,6 +46,13 @@ func (q *Queue) PutLog(ctx context.Context, id, claimID string, body io.Reader) 
 	if err := q.checkLogRight(ctx, id, claimID); err != nil { // before the body is read: a stale claim costs nothing
 		return err
 	}
+	body, err := maskLog(body, q.maxLog)
+	if errors.Is(err, ErrLogTooLarge) {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("queue: log upload: %w", err)
+	}
 	tmp, err := os.CreateTemp(q.opt.LogDir, ".upload-*")
 	if err != nil {
 		return err

@@ -232,7 +232,7 @@ func (q *Queue) Result(ctx context.Context, id string, req wire.ResultRequest) (
 		if refErr != nil {
 			return refErr // the result is not taken; the worker posts it again
 		}
-		res := wire.Result{Exit: req.Exit, Summary: req.Summary, Host: h.worker, StartedAt: req.StartedAt, FinishedAt: req.FinishedAt, Reason: req.Reason}
+		res := wire.Result{Exit: req.Exit, Summary: maskSummary(req.Summary), Host: h.worker, StartedAt: req.StartedAt, FinishedAt: req.FinishedAt, Reason: req.Reason}
 		if err := endHeld(ctx, c, h, req.State, res, req.ClaimID, q.now().UnixMilli()); err != nil {
 			return err
 		}

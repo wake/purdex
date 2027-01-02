@@ -13,6 +13,7 @@ import (
 
 	"github.com/wake/purdex/internal/execstat"
 	"github.com/wake/purdex/internal/gitenv"
+	"github.com/wake/purdex/internal/redact"
 )
 
 // Pin and Unpin keep a job's snapshot commit reachable in the origin's repository (WWD spec §4.1, §4.3). The commit SnapshotTree makes
@@ -78,7 +79,8 @@ func gitLimited(ctx context.Context, tag, repoDir string, max int, args ...strin
 	return gitRun(ctx, gitEnv(), tag, repoDir, max, args...)
 }
 
-// gitRun is gitLimited with the environment of the command given.
+// gitRun is gitLimited with the environment of the command given. What git printed is masked: the error crosses to the other host, in the
+// origin's answer or in the worker's release.
 func gitRun(ctx context.Context, env []string, tag, repoDir string, max int, args ...string) ([]byte, error) {
 	cmd := execstat.CommandContext(ctx, tag, "git", append([]string{"-C", repoDir}, args...)...)
 	cmd.Env = env
@@ -89,7 +91,7 @@ func gitRun(ctx context.Context, env []string, tag, repoDir string, max int, arg
 		if out.exceeded {
 			return nil, errTooLarge
 		}
-		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(errb.String()))
+		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, redact.Text(strings.TrimSpace(errb.String())))
 	}
 	return out.buf.Bytes(), nil
 }
