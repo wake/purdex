@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const created: Array<{
   setWindowOpenHandler: ReturnType<typeof vi.fn>
@@ -28,14 +28,15 @@ vi.mock('electron', () => {
     }
     static last: BrowserWindow
   }
-  return { BrowserWindow, app: { on: vi.fn() }, ipcMain: { on: vi.fn(), removeListener: vi.fn() } }
+  return { BrowserWindow, app: { on: vi.fn(), quit: vi.fn(), getLocale: vi.fn(() => 'zh-TW') }, ipcMain: { on: vi.fn(), removeListener: vi.fn() } }
 })
 vi.mock('./browser-view-ipc', () => ({ openAllowedExternalUrl: vi.fn() }))
 vi.mock('./browser-url', () => ({ isAllowedUrl: () => true }))
 
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, app } from 'electron'
 import { WindowManager } from './window-manager'
 
+const noDialog = { showMessageBox: vi.fn() }
 const DEV = 'http://100.64.0.2:5174'
 const PKG = 'app://./index.html'
 const blocked = (entry: (typeof created)[number], url: string) => {
@@ -48,11 +49,11 @@ describe('WindowManager guards every window', () => {
   beforeEach(() => { created.length = 0 })
 
   it('createWindow, tear-offs and showOrCreate all register both guards', () => {
-    const wm = new WindowManager()
+    const wm = new WindowManager(noDialog)
     wm.createWindow()
     wm.handleTearOff('{}')
     wm.handleTearOffWorkspace('{}')
-    const wm2 = new WindowManager()
+    const wm2 = new WindowManager(noDialog)
     wm2.showOrCreate()
     expect(created).toHaveLength(4)
     for (const c of created) {
@@ -64,7 +65,7 @@ describe('WindowManager guards every window', () => {
 
   it('will-navigate follows the last URL window-manager loaded', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200 })))
-    const wm = new WindowManager()
+    const wm = new WindowManager(noDialog)
     const win = wm.createWindow()
     const c = created[0]
     expect(blocked(c, PKG)).toBe(false)
@@ -80,7 +81,7 @@ describe('WindowManager guards every window', () => {
 
   it('a dev load that fails leaves the trust on the page that is still showing', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200 })))
-    const wm = new WindowManager()
+    const wm = new WindowManager(noDialog)
     const win = wm.createWindow()
     const c = created[0]
     vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(win)
@@ -92,7 +93,7 @@ describe('WindowManager guards every window', () => {
 
   it('while a load is in flight both the old and the new App URL are trusted; once it lands only the new one', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200 })))
-    const wm = new WindowManager()
+    const wm = new WindowManager(noDialog)
     const win = wm.createWindow()
     const c = created[0]
     vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(win)
@@ -115,7 +116,7 @@ describe('WindowManager tells when the page of a window is gone', () => {
   const setup = () => {
     created.length = 0
     const calls: string[] = []
-    const wm = new WindowManager()
+    const wm = new WindowManager(noDialog)
     wm.setOnPageGone((win) => { calls.push(win === wins[0] ? 'gone 0' : 'gone 1') })
     const wins = [wm.createWindow(), wm.createWindow()]
     for (const [i, c] of created.entries()) c.loadURL.mockImplementation(async () => { calls.push(`load ${i}`) })
@@ -161,5 +162,117 @@ describe('WindowManager tells when the page of a window is gone', () => {
     expect(calls).toEqual([])
     emit(0, 'did-fail-provisional-load', -102, 'ERR_CONNECTION_REFUSED', 'http://a.test/', true)
     expect(calls).toEqual(['gone 0'])
+  })
+})
+
+describe('WindowManager stops reloading a page that keeps crashing', () => {
+  const LABELS = { message: '畫面停止運作', buttons: ['重新載入', '結束 Purdex'] }
+  const setup = () => {
+    created.length = 0
+    vi.useFakeTimers()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(app.quit).mockClear()
+    const answers: Array<(response: number) => void> = []
+    const showMessageBox = vi.fn((_win: unknown, _options: object) => new Promise<{ response: number }>((r) => { answers.push((response) => r({ response })) }))
+    const wm = new WindowManager({ showMessageBox } as never)
+    const wins = [wm.createWindow(), wm.createWindow()]
+    const loads = (i = 0) => created[i].loadURL.mock.calls.length - 1 // but the first
+    const emit = (event: string, i = 0, ...args: unknown[]) => { for (const [name, fn] of created[i].on.mock.calls) if (name === event) fn({}, ...args) }
+    /** Crashes `after` ms from now. */
+    const crash = async (after = 0, i = 0) => {
+      await vi.advanceTimersByTimeAsync(after)
+      emit('render-process-gone', i, { reason: 'crashed' })
+      await vi.advanceTimersByTimeAsync(1)
+    }
+    const answer = async (response: number) => { answers.shift()!(response); await vi.advanceTimersByTimeAsync(0) }
+    return { wins, loads, emit, crash, answer, showMessageBox }
+  }
+  afterEach(() => { vi.useRealTimers() })
+
+  it('the third crash in a row, each soon after a load: asks on that window, and does not reload', async () => {
+    const { wins, loads, crash, showMessageBox } = setup()
+    await crash()
+    await crash()
+    expect([loads(), showMessageBox.mock.calls.length]).toEqual([2, 0])
+    await crash()
+    expect([loads(), loads(1)]).toEqual([2, 0])
+    expect(showMessageBox.mock.calls).toEqual([[wins[0], expect.objectContaining(LABELS)]])
+  })
+
+  it('a page that lasted ten seconds starts the count over; one that did not, does not', async () => {
+    const { loads, crash, showMessageBox } = setup()
+    for (let i = 0; i < 4; i++) await crash(10_000)
+    expect([loads(), showMessageBox.mock.calls.length]).toEqual([4, 0])
+    for (let i = 0; i < 3; i++) await crash(9_900)
+    expect([loads(), showMessageBox.mock.calls.length]).toEqual([6, 1])
+  })
+
+  it('the ten seconds run from when the page took over, also after a reload by the user', async () => {
+    const { crash, emit, showMessageBox } = setup()
+    for (let i = 0; i < 3; i++) {
+      await vi.advanceTimersByTimeAsync(20_000)
+      emit('did-navigate')
+      await crash(5000)
+    }
+    expect(showMessageBox).toHaveBeenCalledTimes(1)
+  })
+
+  it('each window has its own count', async () => {
+    const { crash, showMessageBox } = setup()
+    await crash(); await crash(); await crash(0, 1); await crash(0, 1)
+    expect(showMessageBox).not.toHaveBeenCalled()
+  })
+
+  it('asks once: a crash while it is open neither asks again nor reloads', async () => {
+    const { loads, crash, showMessageBox } = setup()
+    for (let i = 0; i < 3; i++) await crash()
+    await crash(); await crash(20_000)
+    expect([loads(), showMessageBox.mock.calls.length]).toEqual([2, 1])
+  })
+
+  it('Reload loads once more and starts the count over', async () => {
+    const { loads, crash, answer, showMessageBox } = setup()
+    for (let i = 0; i < 3; i++) await crash()
+    await answer(0)
+    expect(loads()).toBe(3)
+    expect(app.quit).not.toHaveBeenCalled()
+    await crash(); await crash()
+    expect([loads(), showMessageBox.mock.calls.length]).toEqual([5, 1])
+    await crash()
+    expect(showMessageBox).toHaveBeenCalledTimes(2)
+  })
+
+  it('Quit quits, and does not reload', async () => {
+    const { loads, crash, answer } = setup()
+    for (let i = 0; i < 3; i++) await crash()
+    await answer(1)
+    expect(app.quit).toHaveBeenCalledTimes(1)
+    expect(loads()).toBe(2)
+  })
+
+  it.each([0, 1])('a window closed while it asks: answer %i does nothing, and Escape is never Quit', async (response) => {
+    const { wins, loads, crash, answer, showMessageBox } = setup()
+    for (let i = 0; i < 3; i++) await crash()
+    wins[0].isDestroyed = () => true
+    await answer(response)
+    expect(loads()).toBe(2)
+    expect(app.quit).not.toHaveBeenCalled()
+    expect(showMessageBox.mock.calls[0][1]).toMatchObject({ defaultId: 0, cancelId: 0 })
+  })
+
+  it('a window closed before it could ask: nothing', async () => {
+    const { wins, emit, crash, showMessageBox } = setup()
+    await crash(); await crash()
+    emit('render-process-gone', 0, { reason: 'crashed' })
+    wins[0].isDestroyed = () => true
+    await vi.advanceTimersByTimeAsync(1)
+    expect(showMessageBox).not.toHaveBeenCalled()
+  })
+
+  it('speaks English unless the system speaks Chinese', async () => {
+    vi.mocked(app.getLocale).mockReturnValueOnce('fr')
+    const { crash, showMessageBox } = setup()
+    for (let i = 0; i < 3; i++) await crash()
+    expect(showMessageBox.mock.calls[0][1]).toMatchObject({ message: 'Page crashed', buttons: ['Reload', 'Quit Purdex'] })
   })
 })
