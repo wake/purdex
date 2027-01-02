@@ -43,13 +43,15 @@ func TestTheWordAnOldWorkerCutIsMasked(t *testing.T) {
 		assert.NotContains(t, got, "leak", "cut at %q", url[:i])
 		assert.Contains(t, got, "[redacted]@example.invalid/x.git: 403 pkg@1.2.3 yyy", "cut at %q", url[:i])
 	}
-	// a cut inside a character: on the way here each byte that is left of it became a U+FFFD, three bytes long
-	torn := "\xad\x97leak@example.invalid/x "
-	sent, err := json.Marshal(head + torn + strings.Repeat("y", 400-len(torn)))
-	require.NoError(t, err)
-	var came string
-	require.NoError(t, json.Unmarshal(sent, &came))
-	assert.NotContains(t, maskRejection(came), "leak", "a cut inside a character")
+	// what JSON makes of it on the way here: a cut inside a character leaves bytes that each become a U+FFFD, three bytes long, and the
+	// output may have held a U+FFFD of its own
+	for _, torn := range []string{"\xad\x97leak@example.invalid/x ", "leak@example.invalid/x \ufffd ", "\xad\x97leak@example.invalid/x \ufffd "} {
+		sent, err := json.Marshal(head + torn + strings.Repeat("y", 400-len(torn)))
+		require.NoError(t, err)
+		var came string
+		require.NoError(t, json.Unmarshal(sent, &came))
+		assert.NotContains(t, maskRejection(came), "leak", "%q", torn)
+	}
 	token := "//fake-do-not-leak@example.invalid/x "
 	assert.NotContains(t, maskRejection(head+token+strings.Repeat("y", 400-len(token))), "leak", "a token is given as the user alone")
 	whole := head + "pkg@1.2.3 is not in the registry"

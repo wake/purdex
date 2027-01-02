@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/wake/purdex/internal/redact"
 	"github.com/wake/purdex/internal/wwd/wire"
@@ -38,25 +37,16 @@ func maskRejection(line string) string {
 	if !ok {
 		return redact.Text(line)
 	}
-	if i := oldCutAt(strings.TrimSuffix(said, "\n")); i >= 2 && said[i-2:i] == ": " {
+	// where the output begins is not told, and JSON may have made it longer: every ": " with that much after it may be the place
+	for i := 0; ; {
+		j := strings.Index(said[i:], ": ")
+		if j < 0 || len(said)-(i+j+2) < oldCut {
+			break
+		}
+		i += j + 2
 		said = said[:i] + cutUserinfo.ReplaceAllString(said[i:], redact.Mask+"@")
 	}
 	return head + installSaid + redact.Text(said)
-}
-
-// oldCutAt is where the last oldCut bytes of s begin, as they were when the worker cut them: a byte that is no character (the cut may
-// have gone through one) came here in JSON as a U+FFFD, which is longer.
-func oldCutAt(s string) int {
-	i := len(s)
-	for n := 0; n < oldCut && i > 0; {
-		r, size := utf8.DecodeLastRuneInString(s[:i])
-		i -= size
-		if r == utf8.RuneError {
-			size = 1
-		}
-		n += size
-	}
-	return i
 }
 
 // maskSummary is the summary of a result as it is kept; the caller's own is not changed.
