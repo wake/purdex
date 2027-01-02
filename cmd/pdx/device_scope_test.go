@@ -70,6 +70,7 @@ func TestDeviceAllowed_ExactSet(t *testing.T) {
 		"POST /api/sessions", "POST /api/sessions/{code}/send-keys", "POST /api/sessions/{code}/read", "POST /api/sessions/{code}/submit", "POST /api/sessions/{code}/submit-reset", "POST /api/sessions/{code}/recall", "POST /api/sessions/{code}/send-now", "GET /api/sessions/{code}/provenance", "GET /api/sessions/{code}/transcript",
 		"GET /api/sessions/{code}/launch-plan", "POST /api/sessions/{code}/launch", // the no-agent launch panel
 		"GET /api/conversations/{provider}/{session_id}", "GET /api/conversations/{provider}/{session_id}/subagents/{agent_id}",
+		"GET /api/slash-commands",
 		"GET /api/team/approvals/{id}", "GET /api/team/adoptions/{id}", "POST /api/team/approvals/{id}/decide", "GET /api/team/approvals/{id}/lead-names", "GET /api/team/unattended", "PUT /api/team/unattended", "PUT /api/team/max-members",
 		"GET /api/nex/v1/executions", "/api/nex/",
 		"POST /api/push/devices", "GET /api/push/devices", "DELETE /api/push/devices/{device_id}",
@@ -154,12 +155,13 @@ func TestDeviceScope_RealDaemonRoutes(t *testing.T) {
 	for _, r := range []struct{ method, path string }{
 		{"GET", "/api/info"}, {"GET", "/api/hostconfig"}, {"GET", "/api/fleet"}, {"GET", "/api/watch/wake-settings"}, {"GET", "/api/pool/jobs"}, {"GET", "/api/pool/jobs/j_abc"}, {"GET", "/api/pool/jobs/j_abc/log"}, {"GET", "/api/pool/facts/history"}, {"GET", "/api/pool/facts/series"}, {"GET", "/api/sessions/x/launch-plan"}, {"POST", "/api/sessions/x/launch"}, {"POST", "/api/sessions/x/read"}, {"PUT", "/api/team/max-members"}, {"GET", "/api/sessions/x/provenance"}, {"GET", "/api/team/unattended"},
 		{"GET", "/api/push/devices"}, {"GET", "/api/profiles"}, {"GET", "/api/profiles/p_0123456789ab"}, {"PUT", "/api/devices/self"},
-		{"GET", "/api/conversations/claude/sid"}, {"POST", "/api/ws-ticket"},
+		{"GET", "/api/conversations/claude/sid"}, {"POST", "/api/ws-ticket"}, {"GET", "/api/slash-commands"},
 		{"POST", "/api/agent/upload"},
 		{"GET", "/api/dialogue/x/recaps"}, {"GET", "/api/dialogue/x/turn-summaries"}, {"POST", "/api/dialogue/x/recap"},
 	} {
 		assert.False(t, forbidden(callWith(t, c, r.method, r.path, tok, nil)), "%s %s", r.method, r.path)
 	}
+	assert.Equal(t, http.StatusUnauthorized, callWith(t, c, "GET", "/api/slash-commands?session=x", "", nil).Code, "no token")
 	// The admin is not scoped.
 	assert.False(t, forbidden(callWith(t, c, "GET", "/api/config", "t", nil)))
 	for _, p := range []string{"/api/pool/hosts/air26/observations", "/api/pool/hosts/air26/undeclared"} {

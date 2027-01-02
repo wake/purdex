@@ -19,6 +19,7 @@ import (
 
 	"github.com/wake/purdex/internal/agent"
 	"github.com/wake/purdex/internal/execstat"
+	"github.com/wake/purdex/internal/slashcmds"
 )
 
 // maxRegistryFileBytes is the size cap enforced on every "<pid>.json"
@@ -184,6 +185,11 @@ func DefaultLiveness() Liveness {
 		Zombie: psZombie,
 	}
 }
+
+// IsSlashQueryProcess reports the short-lived claude the daemon starts to ask for the command list (slashcmds.Query):
+// it writes a registry file like any other, and is no session. Told by its arguments, not a recorded pid (no gap between
+// start and record, no pid reuse) nor entrypoint (a real worker's is sdk-cli too).
+func IsSlashQueryProcess(info agent.ProcessInfo) bool { return slashcmds.IsQueryArgv(info.Argv) }
 
 // IsProxyProcess reports whether info describes a Purdex peer-proxy helper
 // process (D9): its executable (by ExePath, or falling back to argv[0] when
@@ -418,6 +424,9 @@ func ReadRegistryDiag(dir string, live Liveness) (entries []Entry, diag Diagnosi
 				warnUnclassifiableOnce(wire.PID, infoErr)
 				unknown("unclassifiable process")
 				continue
+			}
+			if IsSlashQueryProcess(info) {
+				continue // not a session: neither an entry nor a diagnosis
 			}
 			isProxy = IsProxyProcess(info)
 			entryLive.StartTime = func(int) (time.Time, error) { return info.StartTime, nil }
