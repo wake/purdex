@@ -18,7 +18,7 @@ const (
 	rateBackoff = 15 * time.Minute // gh does not hand over Retry-After, so the pause is a fixed time
 )
 
-var errRemoteUnsupported = errors.New("git: origin is not on github.com")
+var errRemoteUnsupported = errors.New("git: origin is not a supported host")
 
 // reviewEntry is one lookup (kind, owner/repo, branch): running until done is closed, then kept until expires.
 type reviewEntry struct {
@@ -28,8 +28,8 @@ type reviewEntry struct {
 	expires time.Time
 }
 
-// locate reads origin and the branch under a git slot, which is let go before gh runs (a stuck network call must not hold the
-// git slots). A detached HEAD comes back with an empty branch.
+// locate reads origin and the branch under a git slot, which is let go before gh or tea runs (a stuck network call must not
+// hold the git slots), and names the provider. A detached HEAD comes back with an empty branch.
 func (m *Module) locate(ctx context.Context, cwd string) (remoteInfo, error) {
 	rctx, done, err := m.begin(ctx)
 	if err != nil {
@@ -46,9 +46,15 @@ func (m *Module) locate(ctx context.Context, cwd string) (remoteInfo, error) {
 		return remoteInfo{}, errRemoteUnsupported
 	case err != nil:
 		return remoteInfo{}, err
-	case ri.host != "github.com":
+	case ri.host == "github.com":
+		ri.provider = "github"
+		return ri, nil
+	}
+	login, ok := m.tea.login(ctx, ri)
+	if !ok {
 		return remoteInfo{}, errRemoteUnsupported
 	}
+	ri.provider, ri.login = "gitea", login
 	return ri, nil
 }
 
@@ -59,12 +65,15 @@ func (m *Module) review(ctx context.Context, cwd string) (*Review, error) {
 		return nil, err
 	}
 	if ri.branch == "" {
-		return &Review{Provider: "github"}, nil
+		return &Review{Provider: ri.provider}, nil
 	}
 	return m.pullRequest(ctx, ri)
 }
 
 func (m *Module) pullRequest(ctx context.Context, ri remoteInfo) (*Review, error) {
+	if ri.provider != "github" {
+		return nil, errRemoteUnsupported
+	}
 	v, err := m.cached(ctx, ri, "review", func() (any, error) { return m.gh.review(context.Background(), ri.owner, ri.repo, ri.branch) })
 	if err != nil {
 		return nil, err

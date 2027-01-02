@@ -16,11 +16,11 @@ import (
 
 // What went wrong with the provider (spec 6); none of them carries gh's stderr or the origin address.
 var (
-	errCLIMissing         = errors.New("gh: not installed")
-	errCLIUnauthenticated = errors.New("gh: not signed in")
-	errRateLimited        = errors.New("gh: rate limited")
-	errProviderTimeout    = errors.New("gh: timeout")
-	errProviderFailed     = errors.New("gh: failed")
+	errCLIMissing         = errors.New("provider: not installed")
+	errCLIUnauthenticated = errors.New("provider: not signed in")
+	errRateLimited        = errors.New("provider: rate limited")
+	errProviderTimeout    = errors.New("provider: timeout")
+	errProviderFailed     = errors.New("provider: failed")
 )
 
 const (
@@ -68,21 +68,21 @@ type ghRunner struct {
 	logBudget time.Duration
 }
 
-// look finds gh: PATH first, then the places a daemon started by launchd does not have on its PATH.
-func (g ghRunner) look() (string, error) {
-	if g.bin != "" {
-		return g.bin, nil
+// lookCLI finds the CLI called name: bin when set, then PATH, then the places a daemon started by launchd does not have on its
+// PATH (probe, a field of the callers for tests).
+func lookCLI(name, bin string, probe []string) (string, error) {
+	if bin != "" {
+		return bin, nil
 	}
-	if p, err := exec.LookPath("gh"); err == nil {
+	if p, err := exec.LookPath(name); err == nil {
 		return p, nil
 	}
-	probe := g.probe
 	if probe == nil {
 		home, _ := os.UserHomeDir()
 		probe = []string{"/opt/homebrew/bin", "/usr/local/bin", filepath.Join(home, ".local", "bin")}
 	}
 	for _, d := range probe {
-		p := filepath.Join(d, "gh")
+		p := filepath.Join(d, name)
 		if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
 			return p, nil
 		}
@@ -130,7 +130,7 @@ func (g ghRunner) run(ctx context.Context, tag string, args []string) ([]byte, e
 	if g.paused != nil && g.paused() {
 		return nil, errRateLimited
 	}
-	exe, err := g.look()
+	exe, err := lookCLI("gh", g.bin, g.probe)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +140,7 @@ func (g ghRunner) run(ctx context.Context, tag string, args []string) ([]byte, e
 	}
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
-	out, stderr, err := execCapped(ctx, tag, exe, "/", ghEnv(), args)
+	out, stderr, err := execCapped(ctx, tag, exe, "/", ghEnv(), args, maxStderrLog)
 	var ee *exec.ExitError
 	var class error
 	switch {

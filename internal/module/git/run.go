@@ -60,16 +60,16 @@ func (w *capWriter) Write(p []byte) (int, error) {
 var errNoExe = errors.New("exec: not found")
 
 // execCapped is the one place that starts a child of this module: counted by execstat under tag, output capped at maxOutput
-// (errOutputLimit, with what was read before the stop), stderr kept in memory only (first maxStderrLog bytes). A process that ran and
+// (errOutputLimit, with what was read before the stop), stderr kept in memory only (first maxErr bytes). A process that ran and
 // failed comes back as its *exec.ExitError, with stderr.
-func execCapped(ctx context.Context, tag, exe, dir string, env, args []string) (out, stderr []byte, err error) {
+func execCapped(ctx context.Context, tag, exe, dir string, env, args []string, maxErr int) (out, stderr []byte, err error) {
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := execstat.CommandContext(cctx, tag, exe, args...)
 	cmd.Dir, cmd.Env = dir, env
 	o := &capWriter{max: maxOutput, over: cancel}
 	var e capWriter
-	e.max, e.over = maxStderrLog, func() {}
+	e.max, e.over = maxErr, func() {}
 	cmd.Stdout, cmd.Stderr = o, &e
 	cmd.WaitDelay = 2 * time.Second // a filter's grandchild may hold the pipes after git is gone
 	err = cmd.Run()
@@ -96,7 +96,7 @@ func (r runner) run(ctx context.Context, tag, dir string, extraEnv []string, arg
 	}
 	env := append(gitenv.Clean(os.Environ()), "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "LC_ALL=C")
 	env = append(env, extraEnv...)
-	out, stderr, err := execCapped(ctx, "git."+tag, exe, dir, env, append([]string{"--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}, args...))
+	out, stderr, err := execCapped(ctx, "git."+tag, exe, dir, env, append([]string{"--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}, args...), maxStderrLog)
 	var ee *exec.ExitError
 	switch {
 	case errors.Is(err, errNoExe):

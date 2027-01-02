@@ -49,6 +49,7 @@ type Module struct {
 	snaps   []snapshot // oldest first
 
 	gh           ghRunner
+	tea          *teaRunner
 	ghSem        chan struct{}
 	ghWait       time.Duration
 	now          func() time.Time
@@ -74,6 +75,7 @@ func New() *Module {
 	m := &Module{sem: make(chan struct{}, maxRequests), slotWait: slotWait, timeout: reqDeadline, flights: map[string]*flight{},
 		ghSem: make(chan struct{}, maxGH), ghWait: ghSlotWait, now: time.Now, reviews: map[string]*reviewEntry{}, reviewMax: reviewMax}
 	m.gh.paused = m.ghPaused
+	m.tea = &teaRunner{now: func() time.Time { return m.now() }}
 	return m
 }
 
