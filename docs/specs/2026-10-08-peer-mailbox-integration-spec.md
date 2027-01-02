@@ -132,7 +132,10 @@ CREATE INDEX IF NOT EXISTS peer_names_ref ON peer_names(ref);
   max_pending  = 0      # 0 ＝ Nexen 預設（32）
   wake_template = ""    # "" ＝ Nexen 預設
   reply_line    = ""    # "" ＝ Nexen 預設
+  delivery      = ""    # native／prompt；"" ＝ Nexen 預設（目前是 prompt）
 ```
+
+- **`delivery`**（2027-01-02 加）：訊息走 Claude Code 自己的收訊口（`native`）或包進 prompt。不認得的值：`PUT` 改成它時回 400；手寫在設定檔裡時 `config.Load` 不擋（擋了 daemon 與所有 `pdx` 子指令都起不來），由 Nexen 在組裝時拒絕，只有 worker 引擎停用，原因在 `init_error`。設定頁不送這個鍵，沒送就保留原值。
 
 - `NexConfig` 加 `Peer` 子結構；`DefaultNexConfig` 的 `Peer.Enabled = true`；`Equal`、status 的 effective 一起補。
 - **驗證**：`max_pending` 不可為負；樣板用 Nexen 自己的驗證（`PeerConfig.Build`）**在載入與 `PUT` 時就擋**，不能等到下次啟動 Assemble 才失敗（壞樣板會讓 nex module 起不來）。錯誤訊息照慣例以 `nex.peer.<key>:` 開頭。
