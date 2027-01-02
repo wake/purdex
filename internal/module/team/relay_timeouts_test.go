@@ -22,6 +22,13 @@ func (f *fixture) requestedMemberOp() team.RelayOp {
 
 func (f *fixture) sweepTimeouts() { f.m.sweepRelayTimeouts() }
 
+// judge is the sweep's look at one op as it was read before.
+func (f *fixture) judge(op team.RelayOp) {
+	statuses, cancel := f.m.memberStatusesOf([]string{op.SessionID})
+	defer cancel()
+	f.m.judgeRelayTimeout(op, f.clock.Load(), statuses)
+}
+
 // Unseen: 60 s from the ENTRY into requested. Mutation gate: count from created_at → the nine-minute op fails at once (red).
 func TestSweep_UnseenRequested60sFails(t *testing.T) {
 	f := newFixture(t)
@@ -159,7 +166,7 @@ func TestSweep_ProgressThatLandsAfterTheSnapshotWins(t *testing.T) {
 		t.Fatal("seen")
 	}
 	getLogs := f.logs()
-	f.m.judgeRelayTimeout(stale, f.clock.Load())
+	f.judge(stale)
 	if f.op(op.ID).State != team.RelayRequested {
 		t.Fatalf("a stale judgement failed an op that was seen meanwhile: %+v", f.op(op.ID))
 	}
@@ -174,7 +181,7 @@ func TestSweep_ProgressThatLandsAfterTheSnapshotWins(t *testing.T) {
 	f2.clock.Add(2 * minute)
 	stale2 := f2.op(op2.ID)
 	f2.claim(op2.ID, "sid-m1")
-	f2.m.judgeRelayTimeout(stale2, f2.clock.Load())
+	f2.judge(stale2)
 	if f2.op(op2.ID).State != team.RelayClaimed {
 		t.Fatalf("a stale judgement failed a claimed op: %+v", f2.op(op2.ID))
 	}
