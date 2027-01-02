@@ -567,6 +567,19 @@ func TestPutConfigNexPeerIsPresenceAware(t *testing.T) {
 	}
 }
 
+// A delivery mistyped in config.toml does not block the settings page, which neither shows nor sends the key: the rest is saved and the
+// word stays as it was.
+func TestPutConfigNexKeepsAnUnknownDeliveryItDidNotSend(t *testing.T) {
+	c, cfgPath := newPeerTestCore(t, config.NexPeerConfig{Enabled: true, Delivery: "nativ"})
+	rec := httptest.NewRecorder()
+	body := `{"nex":{"enabled":false,"peer":{"enabled":false,"max_pending":4,"wake_template":"","reply_line":""}}}`
+	c.handlePutConfig(rec, httptest.NewRequest("PUT", "/api/config", strings.NewReader(body)))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	loaded, err := config.Load(cfgPath)
+	require.NoError(t, err)
+	assert.Equal(t, config.NexPeerConfig{MaxPending: 4, Delivery: "nativ"}, loaded.Nex.Peer)
+}
+
 // TestPutConfigNexNullPeerIs400: "peer": null is not "absent" — it is a
 // malformed section, refused before anything is written.
 func TestPutConfigNexNullPeerIs400(t *testing.T) {
