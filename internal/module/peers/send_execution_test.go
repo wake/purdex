@@ -185,9 +185,18 @@ func TestSendExecution_CallerLeavesAndTheOutcomeIsStillRecorded(t *testing.T) {
 		return execpeers.PeerSendResult{TurnID: "T9", Delivery: execpeers.DeliveryDelivered}, nil
 	})
 	ctx, leave := context.WithCancel(adminCtx())
-	go func() { <-entered; leave() }()
-	if rr := s.send(ctx, req); !strings.Contains(rr.Body.String(), ipeers.ResultDeliveryUncertain) {
-		t.Errorf("answer = %d %s", rr.Code, rr.Body.String())
+	s.m.mailboxWait = time.Hour
+	answered := make(chan string, 1)
+	go func() { answered <- s.send(ctx, req).Body.String() }()
+	<-entered
+	leave()
+	select {
+	case body := <-answered:
+		if !strings.Contains(body, ipeers.ResultDeliveryUncertain) {
+			t.Errorf("answer = %s", body)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handler keeps waiting for a caller that left")
 	}
 	close(release)
 	s.m.workers.Wait()
@@ -219,8 +228,8 @@ func TestSendExecution_StopEndsTheWait(t *testing.T) {
 	}
 }
 
-// An execution is the sender's own when the session is: its process, which an
-// idle row does not have, says nothing.
+// A worker that addresses itself: one session has one row, so the sender and
+// the target are the same one.
 func TestSendExecution_SelfTarget(t *testing.T) {
 	s := newSendEnv(t, envOpts{})
 	f := &fakeExecPeers{mailbox: true, rows: []execpeers.Row{{ExecutionID: "E1", SessionID: targetSessionID, Cwd: "/w", State: "running", PID: targetPID}}}

@@ -554,13 +554,10 @@ func (m *Module) handleSend(w http.ResponseWriter, r *http.Request) {
 	// line earlier turns a not_deliverable refusal into a nil dereference.
 	// origin.Agent needs no such guard — findOrigin only ever returns a row
 	// whose Agent is non-nil and of type "cc" (send.go, findOrigin).
-	//
-	// An execution is one conversation whatever process runs its turn, so
-	// there the session id decides alone.
 	if isLocal && !isSelfNotice(r.Context()) &&
 		origin.Agent.SessionID == target.Agent.SessionID &&
-		(toExecution || origin.Agent.PID == target.Agent.PID &&
-			origin.Agent.ProcStart == target.Agent.ProcStart) {
+		origin.Agent.PID == target.Agent.PID &&
+		origin.Agent.ProcStart == target.Agent.ProcStart {
 		refuseUnaudited(http.StatusBadRequest, ipeers.ErrSelfTarget,
 			"the address resolves to this session; a message to yourself has nowhere to go")
 		return
