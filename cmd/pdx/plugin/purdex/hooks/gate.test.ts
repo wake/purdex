@@ -378,6 +378,46 @@ test('the assignments of one command do not carry to the next', async ($, on) =>
   expect(r.ran[0].command).toBe("A=1 'pdx' test --env A lint && 'pdx' test go-pkg ./x")
 })
 
+// Only an export that surely ran, in this shell, is named: otherwise --env would let through an inherited secret of the same name.
+const EXPORT_NOT_COUNTED = [
+  'false && export X=1; go test ./x',
+  'true || export X=1; go test ./x',
+  'export X=1 | go test ./x',
+  'true | export X=1; go test ./x',
+  'true |& export X=1; go test ./x',
+  'export X=1; true | cat; go test ./x',
+  'true && export X=1\ngo test ./x',
+  'export X=1 >f; go test ./x',
+  'export X=1 2>&1 && go test ./x',
+  'if false\nthen\n  export X=1\nfi\ngo test ./x',
+  '{ export X=1; }; go test ./x',
+  // a segment of assignments alone is no command: what joins it to the export still counts
+  'A=1 || export X=1; go test ./x',
+  'A=1 && export X=1; go test ./x',
+]
+for (const typed of EXPORT_NOT_COUNTED) {
+  test(`an export that may not have reached the run is not named: ${JSON.stringify(typed)}`, async ($, on) => {
+    const r = rig(on, entryAnswer({ 'go test ./x': GO_PKG }), () => BASH_OK, ENTRY_ON)
+    await bash($, typed)
+    expect(r.ran[0].command).toBe(typed.replace('go test ./x', "'pdx' test go-pkg ./x"))
+  })
+}
+
+const NAMED: [string, string][] = [
+  ['export X=1; go test ./x', "export X=1; 'pdx' test --env X go-pkg ./x"],
+  ['export X=1\ntrue && go test ./x', "export X=1\ntrue && 'pdx' test --env X go-pkg ./x"],
+  ['cd sub && export X=1 && go test ./x', "cd sub && export X=1 && 'pdx' test --env X go-pkg ./x"],
+  ['X+=1 go test ./x', "X+=1 'pdx' test --env X go-pkg ./x"],
+  ['export X+=1; go test ./x', "export X+=1; 'pdx' test --env X go-pkg ./x"],
+]
+for (const [typed, ran] of NAMED) {
+  test(`named with --env: ${JSON.stringify(typed)}`, async ($, on) => {
+    const r = rig(on, entryAnswer({ 'go test ./x': GO_PKG }), () => BASH_OK, ENTRY_ON)
+    await bash($, typed)
+    expect(r.ran[0].command).toBe(ran)
+  })
+}
+
 test('a queued rewrite gets no --env: the caller\'s values do not reach the queue', async ($, on) => {
   const r = rig(on, entryAnswer({ 'go test ./x': { ...GO_PKG, queued: true } }), () => BASH_OK, ENTRY_ON)
   await bash($, 'export B=2 && A=1 go test ./x')

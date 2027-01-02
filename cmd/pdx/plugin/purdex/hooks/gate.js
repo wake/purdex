@@ -148,8 +148,10 @@ function scan(cmd, continuation) {
 
 // ---- reading one segment ----
 
-const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/
-const assignedName = (w) => w.slice(0, w.indexOf('='))
+const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*\+?=/ // NAME=value and NAME+=value
+const assignedName = (w) => w.slice(0, w.indexOf('=')).replace(/\+$/, '')
+// a command that begins with one of these opens or stands in something that may not run what follows
+const CONTROL = new Set(['if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'until', 'do', 'done', 'case', 'esac', 'select', 'function', 'coproc', '{', '}', '!'])
 
 const base = (p) => p.slice(p.lastIndexOf('/') + 1)
 
@@ -229,7 +231,7 @@ function headOf(words) {
   }
   // clean: no redirection among the words of the command, so its text from `at` to `end` is the command and nothing else (one
   // after the last word, `2>&1`, stays where it is when the command is replaced)
-  return { at: words[k].start, end: words[last].end, clean: dead < 0 || dead > last, first: words[k].text, argv: rest, assigned }
+  return { at: words[k].start, end: words[last].end, clean: dead < 0 || dead > last, first: words[k].text, argv: rest, assigned, redirected: words.some((x) => x.redirect) }
 }
 
 // readCommand splits a Bash command into the commands in it. null for what cannot be read or that goes to the
@@ -275,11 +277,21 @@ export function entryCandidates(command) {
   let cwd = ''
   let ok = true
   let cded = false // a cd has changed the directory: from here on only `&&` carries it
-  let prevEnd = -1
-  const exported = [] // names an `export NAME=value` earlier in the call has set
+  let prevEnd = 0
+  // names of the exports that surely ran in this shell: `held` through `;`, a newline and `&&`; `chained` (an export that itself
+  // follows `&&`) only while `&&` goes on. After a control word no more are counted.
+  let held = []
+  let chained = []
+  let control = false
   for (const c of cmds) {
     // between the two commands: `&&`, then at most the environment words and wrappers that headOf skips before the command word
     if (cded && !/^\s*&&(\s|$)/.test(command.slice(prevEnd, c.at))) ok = false
+    // how this command is reached from the one before: anything else than `&&`, `;` or a newline is not to be told
+    const first = prevEnd === 0
+    const gap = command.slice(prevEnd, c.at).replace(/^(?:[ \t]|\\\n)+/, '')
+    const link = gap.includes('|') ? 'unknown' : gap.startsWith('&&') || (first && gap.includes('&&')) ? 'and' : first || /^[;\n]/.test(gap) ? 'seq' : 'unknown'
+    if (link !== 'and') chained = []
+    if (link === 'unknown') held = []
     prevEnd = c.end
     if (base(c.first) === 'cd') {
       const d = c.argv[1]
@@ -287,9 +299,12 @@ export function entryCandidates(command) {
       else { cwd = d.startsWith('/') ? d : cwd ? cwd.replace(/\/$/, '') + '/' + d : d; cded = true }
       continue
     }
-    if (c.first === 'export') exported.push(...c.argv.slice(1).filter((w) => ASSIGN.test(w)).map(assignedName))
+    if (CONTROL.has(c.first)) control = true
+    if (c.first === 'export' && link !== 'unknown' && !control && !c.redirected) {
+      (link === 'and' ? chained : held).push(...c.argv.slice(1).filter((w) => ASSIGN.test(w)).map(assignedName))
+    }
     if (!TOOLS.has(base(c.first)) && !isGatedBin(c)) continue
-    out.push({ ...c, cwd, ok, env: [...new Set([...exported, ...c.assigned])], key: JSON.stringify([cwd, c.argv]) })
+    out.push({ ...c, cwd, ok, env: [...new Set([...held, ...chained, ...c.assigned])], key: JSON.stringify([cwd, c.argv]) })
   }
   return out
 }
