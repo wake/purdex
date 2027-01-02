@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,6 +87,50 @@ func TestStages_NameRowsComparesTheTextItself(t *testing.T) {
 
 // A look that found the queue empty while lossy is cached by its revision; ending lossy must let the same revision be judged again,
 // also when the recall named no id.
+// A row under the header's cap is the whole message: an id whose text only begins like it (a long run of spaces, then more)
+// neither claims it nor is taken back with it.
+func TestStages_ARowUnderTheCapIsNotTheCutFormOfALongerText(t *testing.T) {
+	var l stageLedger
+	enteredAt(&l, "long", "x"+strings.Repeat(" ", ccnorm.MaxQueuedText)+"Y", t0)
+	queue := []ccnorm.Queued{uq("x", t0.Add(time.Second))}
+	l.observe("s", queue, false, nil, t0.Add(2*time.Second))
+	got := stageOf(t, &l, "s", "long")
+	assert.Equal(t, stageEntered, got.Stage)
+	assert.Zero(t, got.QueueAt)
+	named := l.nameRows("s", queue)
+	assert.Equal(t, []string{""}, namedIDs(named))
+	l.recallIDs("s", namedIDs(named), t0.Add(3*time.Second))
+	assert.Equal(t, stageEntered, stageOf(t, &l, "s", "long").Stage)
+}
+
+// A row at the cap was cut, so it is compared with the cut form; nameRows still wants the whole text.
+func TestStages_ARowAtTheCapIsClaimedByItsCutForm(t *testing.T) {
+	var l stageLedger
+	text := "x" + strings.Repeat(" ", ccnorm.MaxQueuedText) + "Y"
+	enteredAt(&l, "long", text, t0)
+	row := uq(ccnorm.ShownQueued(text), t0.Add(time.Second))
+	l.observe("s", []ccnorm.Queued{row}, false, nil, t0.Add(2*time.Second))
+	require.Equal(t, stageQueued, stageOf(t, &l, "s", "long").Stage)
+	l.observe("s", []ccnorm.Queued{row}, false, nil, t0.Add(3*time.Second))
+	require.Equal(t, stageQueued, stageOf(t, &l, "s", "long").Stage)
+	assert.Equal(t, []string{""}, namedIDs(l.nameRows("s", []ccnorm.Queued{uq("x", t0.Add(time.Second))})))
+}
+
+func TestStages_ARowUnderTheCapStillPairsByWords(t *testing.T) {
+	for name, c := range map[string]struct{ sent, row string }{
+		"plain":               {"hello there", "hello there"},
+		"trailing on the id":  {"hello there  \n", "hello there"},
+		"trailing on the row": {"hello there", "hello there \n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var l stageLedger
+			enteredAt(&l, "a", c.sent, t0)
+			l.observe("s", []ccnorm.Queued{uq(c.row, t0.Add(time.Second))}, false, nil, t0.Add(2*time.Second))
+			assert.Equal(t, stageQueued, stageOf(t, &l, "s", "a").Stage)
+		})
+	}
+}
+
 func TestStages_RecallThatEndsLossyIsLookedAtAgain(t *testing.T) {
 	re := newRecallEnv(t)
 	base := time.UnixMilli(1791378000000)

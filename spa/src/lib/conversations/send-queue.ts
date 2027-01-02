@@ -247,7 +247,7 @@ export class SendQueue {
    * ones). A row is identified by (text, at), and claimed one to one, in this order: the rows of entries that left (`spent`); the claims that
    * stand; a `sending` / `sent` entry whose stage names it (`queue_at`, the same text once cut); else a `handed` entry with the same text
    * (trailing whitespace trimmed) handed no later than 2 s after the row's stamp (an older row is someone else's), the nearest of those. An
-   * entry with a `queue_at` takes no other row, and drops a claim on one. A claim is otherwise sticky: the entry keeps its row while that row is rendered. A claimed entry is hidden (the row stands
+   * entry with a `queue_at` takes no other row, and drops a claim on one, and no row far after the Enter is its own (`claimRows`). A claim is otherwise sticky: the entry keeps its row while that row is rendered. A claimed entry is hidden (the row stands
    * for it) and never goes `maybe`; when its row stops being rendered without an echo it shows again, and past its `seenDeadline` it is
    * `maybe`. Idempotent: it emits only on a change (the caller reports on every header change and on every queue change).
    */
