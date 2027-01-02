@@ -71,7 +71,8 @@ sends the queue; it does not take it back.
 
 - **Daemon**: `/submit` answers receipt at once and reports the stages per `client_msg_id` on the conversation stream
   (`received` → `filled` → `queued` in Claude Code's queue → `read` when it enters the transcript; `failed` with a reason),
-  so every client draws one bubble keyed by the id (D1, D2); `POST /api/sessions/{code}/send-now` (mod required: refuse
+  so every client draws one bubble keyed by the id (D1, D2); a queue row claims an id only if stamped at most 10 s after
+  the id's Enter, when one was noted (#4628); `POST /api/sessions/{code}/send-now` (mod required: refuse
   when the composer has text, D7; otherwise Ctrl+X Ctrl+S into the pane under the same pane and generation guards as
   `/submit`); `/recall` unchanged. Capabilities for each, with the real-module `/api/info` test.
 - **iOS**: the stage marks from the events; hold to send now (D5); double-tap twice to take back (D6).

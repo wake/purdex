@@ -16,7 +16,8 @@ type recalledRow struct {
 }
 
 // nameRows matches each row of the queue with a queued id that claimed that time and holds that very text (trailing whitespace
-// aside; not normText, which pairs by words), one to one in queue order.
+// aside; not normText, which pairs by words), one to one in queue order. The id's whole text is compared: cut as the header
+// cuts it, it could trim to a shorter row (a row at the cap never gets here: recall_too_long).
 // Read-only: the queue must be the one the caller's observe saw; a row that does not match is answered without an id.
 func (l *stageLedger) nameRows(sid string, queue []ccnorm.Queued) []recalledRow {
 	l.mu.Lock()
@@ -29,7 +30,7 @@ func (l *stageLedger) nameRows(sid string, queue []ccnorm.Queued) []recalledRow 
 	for i, q := range queue {
 		out[i].At, out[i].Text = q.At, trimQueued(q.Text)
 		j := slices.IndexFunc(rows, func(r *stageRow) bool {
-			return r.stage == stageQueued && r.claim != nil && r.claim.at == q.At && r.text != "" && trimQueued(ccnorm.ShownQueued(r.text)) == out[i].Text
+			return r.stage == stageQueued && r.claim != nil && r.claim.at == q.At && r.text != "" && trimQueued(r.text) == out[i].Text
 		})
 		if j >= 0 {
 			out[i].ClientMsgID = rows[j].id
