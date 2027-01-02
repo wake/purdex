@@ -7,6 +7,8 @@ import type { ConversationItem, HeaderQueued, Stage, Turn, UserItem } from './ty
 
 /** The daemon reads an item or a row as a message's from this long before its Enter (stageEnterSlack). */
 const SLACK_MS = 500
+/** The daemon's stageEnterRowMax: a row stamped longer than this after a message's Enter is another send's. Both times are the host's clock. */
+export const ROW_AFTER_ENTER_MS = 10_000
 const ABSENT_AFTER_MS = 60_000
 /** A timer this far past its time means the machine stopped in between (a sleep): what is held may be the evidence from before it. */
 const SLEPT_MS = 5000
@@ -62,18 +64,19 @@ export function coveredFrom(turns: readonly Turn[], hasMoreBefore: boolean, deta
 /**
  * Hands the rows or items of ONE text to the messages of that text: none at all → an empty map; every message gets its own, in order of start and time, none
  * earlier than its start → those; anything else (too few, a start unknown) → all `unsure`. A time between two starts proves nothing: an older message may
- * have been written late.
+ * have been written late. What is stamped more than `within` after every start is nobody's here; a start that is not known rules nothing out.
  */
-function pairByStart<T extends { at: number }>(claimants: readonly TrackedEntry[], found: readonly T[]): Map<TrackedEntry, T | 'unsure'> {
+function pairByStart<T extends { at: number }>(claimants: readonly TrackedEntry[], found: readonly T[], within = Infinity): Map<TrackedEntry, T | 'unsure'> {
   const byStart = claimants.map((c) => [c, c.hostFrom ?? Infinity] as const).sort((x, y) => x[1] - y[1])
-  const pool = found.filter((f) => f.at >= (byStart[0]?.[1] ?? Infinity) - SLACK_MS).sort((x, y) => x.at - y.at)
+  const late = (at: number, from: number): boolean => at > from + within
+  const pool = found.filter((f) => f.at >= (byStart[0]?.[1] ?? Infinity) - SLACK_MS && byStart.some(([, from]) => !late(f.at, from))).sort((x, y) => x.at - y.at)
   if (pool.length === 0) return new Map()
   let i = 0
   const pairs = byStart.map(([c, from]) => {
     while (i < pool.length && pool[i].at < from - SLACK_MS) i++
     return [c, pool[i++]] as const
   })
-  return new Map<TrackedEntry, T | 'unsure'>(pairs.every(([, f]) => f) ? pairs : byStart.map(([c]) => [c, 'unsure'] as const))
+  return new Map<TrackedEntry, T | 'unsure'>(pairs.every(([, f], k) => f && !late(f.at, byStart[k][1])) ? pairs : byStart.map(([c]) => [c, 'unsure'] as const))
 }
 
 /**
@@ -101,7 +104,7 @@ export function judgeLost(lost: readonly LostEntry[], tracked: readonly TrackedE
     const myRows = rows.filter((r) => normText(r.text) === rowKey(e.text))
     // a row at the cut may be any of the messages that share its beginning
     if (rowTwins.length > 1 && myRows.some((r) => Array.from(r.text).length >= ROW_CUT)) return unsure
-    const row = pairByStart(rowTwins, myRows).get(e)
+    const row = pairByStart(rowTwins, myRows, ROW_AFTER_ENTER_MS).get(e)
     if (row) return row === 'unsure' ? unsure : { kind: 'queued', row }
     const text = normText(e.text)
     const item = pairByStart(all.filter((c) => normText(c.text) === text), items.filter((u) => normText(u.text) === text)).get(e)

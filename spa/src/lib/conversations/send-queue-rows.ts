@@ -1,13 +1,13 @@
 // spa/src/lib/conversations/send-queue-rows.ts — which row of Claude Code's queue line is which entry of the send queue. Moved out of send-queue.ts;
 // `claimRows` writes onto the list it is given, so a caller that only wants to look passes copies.
-import { cutRowText } from './send-queue-lost'
+import { cutRowText, ROW_AFTER_ENTER_MS } from './send-queue-lost'
 import type { HeaderRow, QueueEntry } from './send-queue'
 
 // The daemon's echo pairing window (internal/promptq/echo.go): a row may be stamped this long before the hand-out.
 export const ECHO_BEFORE_MS = 2000
-// The daemon's stageEnterRowMax: a row stamped longer than this after a message's Enter is another send's. Both times are the host's clock.
-const ROW_AFTER_ENTER_MS = 10_000
 const tooLate = (e: QueueEntry, at: number): boolean => e.stage?.entered_at !== undefined && at > e.stage.entered_at + ROW_AFTER_ENTER_MS
+/** The row stamped `at`, taken for the entry's by a guess, is not: the daemon names another, or the Enter time rules it out. */
+export const ruledOut = (e: QueueEntry, at: number): boolean => e.stage?.queue_at === undefined ? tooLate(e, at) : e.stage.queue_at !== at
 
 /**
  * Of the entries that fit a row stamped `at` (handed no later than 2 s after the stamp), the nearest: the latest one handed at or before the
@@ -45,8 +45,7 @@ export function claimRows(list: QueueEntry[], spentIn: HeaderRow[], rows: readon
   // a claim the daemon's `queue_at` contradicts was a guess, listed or not: the take-back and the echo pairing read `claimAt` too
   // so was one the Enter time, learnt since, rules out
   for (const e of list) {
-    const at = e.stage?.queue_at
-    if (e.claimAt === undefined || (at === undefined ? !tooLate(e, e.claimAt) : e.claimAt === at)) continue
+    if (e.claimAt === undefined || !ruledOut(e, e.claimAt)) continue
     e.matched = false
     e.claimAt = e.claimText = undefined
     changed = true

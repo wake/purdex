@@ -13,7 +13,7 @@ import { mayHaveRun, newClientMsgId, type SendNowOutcome, type SendOutcome, type
 import { revokePreviewUrl } from './attachment-memory'
 import { adapterOf } from './deck-adapter'
 import { normalizePrompt } from './send-plan'
-import { claimRows, coveredOf, ECHO_BEFORE_MS, nearest } from './send-queue-rows'
+import { claimRows, coveredOf, ECHO_BEFORE_MS, nearest, ruledOut } from './send-queue-rows'
 import type { Reset } from './send-refusal'
 import type { HeaderRow, HeldDraft, QueueEntry } from './send-queue-types'
 import { cutRowText, judgeQueue, restartMinute, slept, type LostEvidence } from './send-queue-lost'
@@ -133,7 +133,7 @@ export class SendQueue {
     if (e.stage === undefined) return
     // `queue_at` first: the settle can run before the header is read again, while the claim is still the old guess
     if (e.stage.queue_at !== undefined) this.spent.push({ text: cutRowText(e.text), at: e.stage.queue_at })
-    else if (e.matched && e.claimAt !== undefined) this.spent.push({ text: e.claimText!, at: e.claimAt })
+    else if (e.matched && e.claimAt !== undefined && !ruledOut(e, e.claimAt)) this.spent.push({ text: e.claimText!, at: e.claimAt })
   }
 
   private emit(): void {
