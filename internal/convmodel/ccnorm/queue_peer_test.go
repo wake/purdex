@@ -100,3 +100,37 @@ func TestPeerRule_RemoveMatchesAcrossForms(t *testing.T) {
 		}
 	}
 }
+
+// The opening tag must be whole: without its '>', closing itself, or with another tag before the '>', the text is the
+// person's own and is shown as written.
+func TestPeerRule_UnfinishedOpeningTagIsUser(t *testing.T) {
+	for name, text := range map[string]string{
+		"no '>'":                "<cross-session-message",
+		"attributes, no '>'":    `<cross-session-message from="x" and then`,
+		"self-closing":          "<cross-session-message/>",
+		"self-closing, attrs":   `<cross-session-message from="x" />`,
+		"slash after the name":  "<cross-session-message/ x>",
+		"another tag first":     "<cross-session-message <b>",
+		"preface, self-closing": preface + "<cross-session-message/>",
+		"escaped, no '>'":       `<\cross-session-message is a tag`,
+		"preface, escaped":      preface + `<\cross-session-message <b>`,
+	} {
+		q := queuedOf(norm(t, qin(1, "enqueue", text)))
+		if want := (Queued{Text: text, At: ms(1), Source: "user"}); len(q) != 1 || q[0] != want {
+			t.Errorf("%s: queued = %+v, want %+v", name, q, want)
+		}
+		u := firstUser(t, conv(t, userRow("u1", 1, text)))
+		if u.Source != "user" || u.Text != text || u.From != nil {
+			t.Errorf("%s: transcript = %s %q %+v", name, u.Source, u.Text, u.From)
+		}
+	}
+}
+
+// Taken for a peer's, the first row would not match its own popAll, which then drops every message of the person's.
+func TestPeerRule_PopAllTakesAQuotedExampleAlone(t *testing.T) {
+	example := preface + "<cross-session-message/>"
+	n := norm(t, qin(1, "enqueue", example), qin(2, "enqueue", "other"), qin(3, "popAll", example))
+	if got := texts(queuedOf(n)); !reflect.DeepEqual(got, []string{"user:other"}) {
+		t.Fatalf("queued = %v", got)
+	}
+}

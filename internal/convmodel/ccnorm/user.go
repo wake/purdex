@@ -68,6 +68,12 @@ func openingPeer(s string) (body, name string, ok bool) {
 	default:
 		return "", "", false
 	}
+	// The opening tag must be whole: ">" right after the name or after its attributes (ccuds escapes "<" and ">" in their
+	// values), not self-closing. The closing tag is not required: a queued text may be cut.
+	gt := strings.IndexByte(s, '>')
+	if gt < 0 || s[len(peerOpen)] == '/' || s[gt-1] == '/' || strings.ContainsRune(s[1:gt], '<') {
+		return "", "", false
+	}
 	body, name = peerBody(s)
 	return body, name, true
 }
