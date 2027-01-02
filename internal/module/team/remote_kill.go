@@ -113,9 +113,9 @@ func (m *Module) signalKill(mk string) (status int, code, detail string) {
 const (
 	killEndPoll  = 100 * time.Millisecond
 	killEndPolls = 50 // 5 s: inside the lead host's InterDaemonTimeout, and its retry covers a slower end
-	// killSessionGiveUp is how long after the kill a session that cannot be closed is still answered "retry". Such an answer
-	// holds every later command of the lead host to this host, so the first try past it (the lead host's tries are some 30 s,
-	// 90 s and 210 s after the kill) leaves the session and logs it.
+	// killSessionGiveUp is how long after the member's end its session may still be closed. A "retry" answer holds every later
+	// command of the lead host to this host, and a late copy of the command could meet a shell in use again: past it (the lead
+	// host tries some 30 s, 90 s and 210 s after the kill) the session is left and logged.
 	killSessionGiveUp = 3 * time.Minute
 )
 
@@ -130,12 +130,11 @@ func (m *Module) closeSpawnedSession(mk string, allowed func() bool) (status int
 	if !found || row.Origin != team.MemberOriginSpawned || (row.State != remoteKilled && row.State != remoteGone) {
 		return 0, "", ""
 	}
-	status, code, detail = m.closeEndedSession(row, allowed)
-	if status != 0 && m.now()-row.UpdatedAt >= killSessionGiveUp.Milliseconds() {
-		m.logf("[team] kill of %s: its tmux session is left: %s", row.MemberSessionID, detail)
+	if m.now()-row.UpdatedAt >= killSessionGiveUp.Milliseconds() {
+		m.logf("[team] kill of %s: its tmux session is left if it is still there: too long since the member ended", row.MemberSessionID)
 		return 0, "", ""
 	}
-	return status, code, detail
+	return m.closeEndedSession(row, allowed)
 }
 
 func (m *Module) closeEndedSession(row remoteMemberRow, allowed func() bool) (status int, code, detail string) {

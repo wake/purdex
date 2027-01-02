@@ -130,12 +130,16 @@ func TestRemoteKillSession_AProcessStillRunningKeepsItUntilTheRetry(t *testing.T
 	}
 }
 
-// A retryable answer holds the lead host's queue for this host, so it is given for a bounded time only.
+// A retryable answer holds the lead host's queue for this host, so it is given for a bounded time only; past it nothing is
+// closed any more, however late the same command comes again: the shell may be in use by then.
 func TestRemoteKillSession_AProcessThatNeverEndsStopsBeingRetried(t *testing.T) {
 	f, _ := spawnedRemote(t)
 	f.m.killProcess = func(int) error { return nil }
 	f.killSpawnedRetry()
 	f.clock.Add(killSessionGiveUp.Milliseconds())
+	f.killSpawned("killed")
+	f.wantNoTmuxKill()
+	f.endMember()
 	f.killSpawned("killed")
 	f.wantNoTmuxKill()
 }
