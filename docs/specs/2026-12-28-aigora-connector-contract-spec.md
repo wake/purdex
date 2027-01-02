@@ -166,7 +166,7 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 ## 7. 名稱（回答）
 
 - **終端機型對話的標題**：§2 的 `title`。
-- **worker 會不會配到姓名池的人名**：會（`internal/module/peers/vnames.go:244`）。那一列目前送不到（`mailbox_not_wired`）。
+- **worker 會不會配到姓名池的人名**：會（`internal/module/peers/vnames.go:244`）。那一列在本機可以送（`pdx msg send`，經 Nexen 的信箱）；別台主機送不到（`mailbox_local_only`）。
 - **那個名字會不會進到 agent 自己的上下文**：不會主動給。worker 不載入 Purdex 的 mod，nex 模組也不加任何提示文字。終端機型對話的 mod 只在接力時把位址寫進接力提示；另外 agent 自己執行 `pdx msg whoami`、或收到別的對話傳來的訊息（上面有寄件者的名字）時會看到名字。
 - **名冊的「停用」能不能保留名字**：可以當保留用。停用的名字不會再配給新對話（`internal/module/peers/personas_pool.go:22-39`）；已經拿到的對話會留著，所以停用之前先確認沒有活著的持有者。配出來的位址是「目錄名-代碼-人名」，目錄剛好同字也不會和人名相撞。
 

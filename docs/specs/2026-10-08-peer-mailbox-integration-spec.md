@@ -127,6 +127,9 @@ CREATE INDEX IF NOT EXISTS peer_names_ref ON peer_names(ref);
 
 - 稽核：照現行 `peer_messages` 寫 `out` 列與結果；Nexen 回的 turn id（成功或上表最後兩列）寫進既有的 `native_msg_id` 欄。
 - **自己送自己**：寄件 origin 的 session id 等於目標執行體的 session id ⇒ 400 `self_target`。
+- **送訊頻率**：沿用本機的「同一對每分鐘 30 則」，超過回 429 `rate_limited`。兩邊都只認 session id，不認行程：worker 每一輪都是新行程，認行程的話兩個 worker 互相回覆永遠不會被擋。
+- **daemon 自己的通知不送進執行體**：經行程內送訊（`peers.sender`、`peers.self-notice-sender`）的都是 team、改名、守門員這類通知，遇到執行體列回 409 `not_deliverable`，不喚醒 worker。
+- **能不能重送寫在 detail 裡**：`pdx msg send` 原樣印出，例如 `turn_failed_to_launch (no_inbox), turn …: the message did not reach the worker; it is safe to send it again`。答覆之後才知道的結果，用 `pdx msg log` 看，文字相同。
 - 不設額度（U2）；每則一個 turn、不合併（U3，Nexen 預設行為）；Nexen 的 `max_pending` 是唯一上限。
 
 ## 5. 跨主機
