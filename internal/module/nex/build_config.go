@@ -100,6 +100,7 @@ func buildOptions(hostID, dataDir string, n pdxconfig.NexConfig, shutdownBudget 
 			MaxPending:   n.Peer.MaxPending,
 			WakeTemplate: n.Peer.WakeTemplate,
 			ReplyLine:    n.Peer.ReplyLine,
+			Delivery:     n.Peer.Delivery,
 		},
 	}
 

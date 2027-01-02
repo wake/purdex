@@ -160,6 +160,9 @@ func (c *Core) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 			if err := next.Validate(home); err != nil {
 				return badRequestError{err}
 			}
+			if err := next.Peer.ValidateDelivery(); err != nil {
+				return badRequestError{err}
+			}
 			cfg.Nex = next // persisted, never applied live (I9)
 		}
 		return nil
