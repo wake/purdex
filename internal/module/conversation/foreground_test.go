@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -138,16 +139,15 @@ func TestKeysSubmit_WhatChangedDuringTheForegroundQuestionStillBlocks(t *testing
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			te := keysEnv(t)
-			later := time.Now().Add(2 * time.Hour) // a stopped clock: "just now" stays just now on a busy host
-			te.mod.td.q.(*promptq.Queue).Now = func() time.Time { return later }
+			te.skew.Store(int64(2 * time.Hour)) // the fake mod is already polling: move its clock, do not replace it
 			te.mod.tune.keysAfter = time.Hour
 			te.mod.td.foreground = func(ctx context.Context, pid int) (bool, error) {
 				c.during(te)
 				return te.front.ask(ctx, pid)
 			}
 			answer(t, te.submit("f5", "x"), 409, "refused", "", "no_owner_yet")
-			if te.keys.n() != 0 {
-				t.Fatalf("keys = %+v", te.keys.calls)
+			if te.keys.n() != 0 || len(te.front.asked) != 1 { // once: the change happened, and no gate before it refused
+				t.Fatalf("keys = %+v, asked %v", te.keys.calls, te.front.asked)
 			}
 		})
 	}
@@ -156,26 +156,48 @@ func TestKeysSubmit_WhatChangedDuringTheForegroundQuestionStillBlocks(t *testing
 // Nothing is claimed while the question is out: the same id is not told "unknown", and after a refusal it can be sent.
 func TestKeysSubmit_NothingIsClaimedWhileTheForegroundIsAsked(t *testing.T) {
 	te := keysEnv(t)
-	entered, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	let := sync.OnceFunc(func() { close(release) })
+	defer let() // every way out frees the stub
 	te.mod.td.foreground = func(ctx context.Context, pid int) (bool, error) {
-		once.Do(func() {
-			close(entered)
-			<-release
-		})
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
 		return te.front.ask(ctx, pid)
 	}
 	te.front.set(false, nil)
-	done := make(chan int)
-	go func() { done <- te.submit("f6", "x").Code }()
-	<-entered
-	w := te.submit("f6", "x") // waits for the pane lock the first one holds, then gives up
-	close(release)
-	if first := <-done; first != 409 {
-		t.Fatalf("first = %d", first)
+	send := func() <-chan *httptest.ResponseRecorder {
+		c := make(chan *httptest.ResponseRecorder, 1)
+		go func() { c <- te.submit("f6", "x") }()
+		return c
 	}
-	if w.Code != 429 {
-		t.Fatalf("second = %d %s, want busy", w.Code, w.Body.String())
+	deadline := time.After(30 * time.Second) // only a regression waits it out
+	first := send()
+	select {
+	case <-entered:
+	case w := <-first:
+		t.Fatalf("returned without asking: %d %s", w.Code, w.Body.String())
+	case <-deadline:
+		t.Fatal("never asked")
+	}
+	select {
+	case w := <-send(): // waits for the pane lock the first one holds, then gives up
+		if w.Code != 429 {
+			t.Fatalf("second = %d %s, want busy", w.Code, w.Body.String())
+		}
+	case <-deadline:
+		t.Fatal("the second request did not come back")
+	}
+	let()
+	select {
+	case w := <-first:
+		if w.Code != 409 {
+			t.Fatalf("first = %d %s", w.Code, w.Body.String())
+		}
+	case <-deadline:
+		t.Fatal("the first request did not come back")
 	}
 	te.front.set(true, nil)
 	answer(t, te.submit("f6", "x"), 200, "handed", "keys", "")
