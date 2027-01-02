@@ -16,7 +16,8 @@ import (
 )
 
 // POST /api/sessions/{code}/recall (K-1b; plan I5/I6, spec §2 step 0): take the messages waiting in Claude Code's queue back
-// out of the TUI. Up on an EMPTY input pops all queued items joined by one "\n" (each trailing-whitespace trimmed). The check,
+// out of the TUI. Up on an EMPTY input pops the person's queued messages joined by one "\n" (each trailing-whitespace trimmed); a peer's
+// stays queued (2.1.358, #4669). The check,
 // Up and the read are not atomic, so a person typing meanwhile is possible: only a read that EQUALS that join is ours; it is
 // cleared with clear_if(that text) and answered 200 {text}. Any other non-empty read (a draft, history, a cut text) is
 // 409 recall_mismatch with no clear and no text: the terminal is left as it is. After Up the reads and the clear run on their
@@ -104,7 +105,7 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusConflict, "nothing_queued")
 		return
 	case hidden > 0 || !allUser(queued):
-		refuse(w, http.StatusConflict, "recall_unsupported") // not measured whether Up pops peer / harness items
+		refuse(w, http.StatusConflict, "recall_unsupported") // a harness item beside them is not measured (#4672)
 		return
 	}
 	want := joinQueued(queued)
@@ -131,7 +132,7 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 	}
 	// From here Up has been pressed: whatever happens, a repeat of this id gets the same answer and never presses it again.
 	done := func(status int, a typedAnswer) {
-		popped := status == http.StatusOK && a.Outcome == "" && a.Text != "" // the text came back: Claude Code's whole queue is gone
+		popped := status == http.StatusOK && a.Outcome == "" && a.Text != "" // the text came back: none of the person's messages is queued any more
 		if popped {
 			a.Recalled = named
 		}
