@@ -31,6 +31,30 @@ func TestRegisterLocal_PostsAndDecodesTheClaim(t *testing.T) {
 	}
 }
 
+// The waiter's name is in the query and not in the body: a wwd from before #4600 refuses a body with a field it does not know.
+func TestRegisterLocal_TheWaiterIsInTheQueryOnly(t *testing.T) {
+	var waiters [][]string
+	var bodies []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/local-runs", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		waiters, bodies = append(waiters, r.URL.Query()["waiter"]), append(bodies, string(b))
+		writeJSON(w, wire.LocalRunResponse{ID: "j_01JC", ClaimID: testClaim, LeaseS: 60, RenewS: 15})
+	})
+	c := New(fakeWWD(t, mux))
+	for _, name := range []string{"w-1 &x", ""} {
+		if _, err := c.RegisterLocal(context.Background(), wire.LocalRunRequest{Waiter: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(waiters[0]) != 1 || waiters[0][0] != "w-1 &x" || len(waiters[1]) != 0 {
+		t.Fatalf("waiters %q", waiters)
+	}
+	if bodies[0] != bodies[1] {
+		t.Fatalf("the body differs:\n%s\n%s", bodies[0], bodies[1])
+	}
+}
+
 func TestRegisterLocal_ALockConflictCarriesTheKeys(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/local-runs", func(w http.ResponseWriter, r *http.Request) {

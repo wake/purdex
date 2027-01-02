@@ -58,7 +58,11 @@ const logUploadTimeout = 60 * time.Second
 // RegisterLocal is POST /v1/local-runs (local socket only): it registers a fast-lane run, which wwd records as a running job and
 // answers with the claim to renew and to report the result with. A refusal because a lock is held is a *LocksBusyError.
 func (c *Client) RegisterLocal(ctx context.Context, req wire.LocalRunRequest) (wire.LocalRunResponse, error) {
-	raw, err := c.send(ctx, http.MethodPost, "/v1/local-runs", nil, req, maxBody)
+	var q url.Values
+	if req.Waiter != "" {
+		q = url.Values{"waiter": {req.Waiter}}
+	}
+	raw, err := c.send(ctx, http.MethodPost, "/v1/local-runs", q, req, maxBody)
 	if err != nil {
 		var se *StatusError
 		if errors.As(err, &se) && se.Code == http.StatusConflict {

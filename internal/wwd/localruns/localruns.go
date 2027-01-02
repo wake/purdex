@@ -64,8 +64,11 @@ type Service struct {
 	Capacity func() wire.Slots
 	// Others counts the runs that are not fast-lane ones (the queue jobs the worker runs); memory only, like Room. nil: none.
 	Others func() wire.Slots
+	// Now is the clock of the waiters (waiters.go).
+	Now func() time.Time
 
-	seq atomic.Uint64
+	seq     atomic.Uint64
+	waiters waiters
 
 	mu    sync.Mutex
 	holds map[string]*locks.Hold // by job id
@@ -86,7 +89,7 @@ type Service struct {
 
 // New returns a service over the table and the queue.
 func New(t *locks.Table, q Queue, worker string) *Service {
-	return &Service{Locks: t, Queue: q, Worker: worker, Logf: log.Printf, holds: map[string]*locks.Hold{}, adhoc: map[string]bool{}, early: map[string]struct{}{}, abandoning: map[string]struct{}{}}
+	return &Service{Locks: t, Queue: q, Worker: worker, Logf: log.Printf, Now: time.Now, holds: map[string]*locks.Hold{}, adhoc: map[string]bool{}, early: map[string]struct{}{}, abandoning: map[string]struct{}{}}
 }
 
 // Ready says the table has been rebuilt from the queue (Recover finished) and not been closed again by a repeat of it: the lane is open.
@@ -110,6 +113,9 @@ func (s *Service) Handler() http.HandlerFunc {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		if name := r.URL.Query().Get("waiter"); len(name) <= maxWaiterName {
+			req.Waiter = name
+		}
 		resp, status, err := s.Register(r.Context(), req)
 		var busy *locks.BusyError
 		var sb *SlotBusyError
@@ -120,10 +126,10 @@ func (s *Service) Handler() http.HandlerFunc {
 			provisional := false
 			for i, c := range busy.Conflicts {
 				keys[i], holders[i] = c.Key, wire.LockHolder{Key: c.Key, Job: c.Holder}
-				provisional = provisional || strings.HasPrefix(c.Holder, provisionalPrefix)
+				provisional = provisional || c.Holder == "" || strings.HasPrefix(c.Holder, provisionalPrefix)
 			}
 			if provisional {
-				holders = nil // a run still being recorded has no job id yet: the keys alone are told
+				holders = nil // a run still being recorded has no job id yet, and a key that is waited for no holder: the keys alone are told
 			}
 			writeJSON(w, http.StatusConflict, wire.LocksBusy{Reason: wire.LocksBusyReason, Keys: keys, Holders: holders})
 		case errors.As(err, &sb):
@@ -164,6 +170,7 @@ func (s *Service) register(ctx context.Context, req wire.LocalRunRequest) (wire.
 	}
 	heavy := req.AdHoc
 	if err := s.admit(heavy); err != nil {
+		s.waiters.refusedSlot(req.Waiter, s.Now())
 		return wire.LocalRunResponse{}, http.StatusTooManyRequests, err
 	}
 	reserved := true // the slot is held from here; the install below turns it into the run's own
@@ -174,6 +181,10 @@ func (s *Service) register(ctx context.Context, req wire.LocalRunRequest) (wire.
 			s.mu.Unlock()
 		}
 	}()
+	if keys := s.waiters.ahead(req.Waiter, req.Locks, s.Now()); len(keys) > 0 {
+		s.waiters.refused(req.Waiter, req.Locks, s.Now())
+		return wire.LocalRunResponse{}, http.StatusConflict, s.waitedFor(req.Locks, keys)
+	}
 	owner := fmt.Sprintf("%s%d", provisionalPrefix, s.seq.Add(1))
 	var resp wire.LocalRunResponse
 	hold, err := s.Locks.Acquire(owner, req.Locks, func() error {
@@ -182,9 +193,12 @@ func (s *Service) register(ctx context.Context, req wire.LocalRunRequest) (wire.
 		return rerr
 	})
 	var busy *locks.BusyError
-	switch {
-	case errors.As(err, &busy):
+	if errors.As(err, &busy) {
+		s.waiters.refused(req.Waiter, req.Locks, s.Now())
 		return wire.LocalRunResponse{}, http.StatusConflict, err
+	}
+	s.waiters.done(req.Waiter) // not before the keys are taken: until then it holds the later ones back
+	switch {
 	case err != nil:
 		return wire.LocalRunResponse{}, http.StatusServiceUnavailable, fmt.Errorf("the queue could not record the run: %w", err)
 	}

@@ -174,6 +174,9 @@ func (s JobSubmission) Validate() error {
 // local run is never cacheable.
 type LocalRunRequest struct {
 	JobSubmission
+	// Waiter names the caller for as long as it waits for a lock, so that wwd knows it when it asks again (spec 5.2). It travels in the
+	// query of the request: a body with a field that an older wwd does not know is refused, a query is not read. Empty: no place is kept.
+	Waiter string `json:"-"`
 }
 
 func (r LocalRunRequest) Validate() error {
