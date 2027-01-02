@@ -106,7 +106,7 @@ CREATE INDEX IF NOT EXISTS peer_names_ref ON peer_names(ref);
 - 結果對應：`delivered` → `delivered`；`queued` → **新的結果值 `queued`**（CLI 顯示 `sent … → <address> (queued, …)`）。`queued` 只表示信箱收下了；之後 worker 結束而沒讀到時，稽核不會更新。
 - **能不能重送**只看訊息有沒有交給行程：回錯誤＝沒有交出去，可以再送；`delivery_uncertain`＝可能已經送到，不要重送。
 - **以那一輪的紀錄為準**：Nexen v0.28.0 的答案有幾處和實際不符，所以回 `delivered`、或錯誤帶 turn id、或遇到沒列出的錯誤時，用 `msg_id` 讀一次那一輪（只讀一次，不輪詢）：
-  - 已撤回，或結束了而沒有行程編號 ⇒ 沒有交出去，回錯誤。例外是 `detail` 以 `provider handshake` 開頭：包在 prompt 裡的訊息在這之前就寫進 stdin 了 ⇒ `delivery_uncertain`（`handshake_failed`）。
+  - 已撤回，或結束了而沒有行程編號 ⇒ 沒有交出去，回錯誤。例外是 `detail` 以 `provider handshake` 開頭：包在 prompt 裡的訊息在這之前就寫進 stdin 了 ⇒ `delivery_uncertain`（`handshake_failed`）。`starting provider: adapter: writing input to stdin` 開頭也是例外：寫到一半才失敗 ⇒ `delivery_uncertain`（`input_write_failed`）。
   - `detail` 以 `peer native delivery:` 開頭而有行程編號 ⇒ `delivery_uncertain`，附原因代碼（`held`、`not_started`…）。
   - 只被另一個呼叫認領、還沒有行程 ⇒ `delivery_uncertain`。
   - 讀不到：Nexen 回 `delivered` 時照它的答案；回錯誤時 `delivery_uncertain`。

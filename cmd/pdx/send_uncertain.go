@@ -61,9 +61,9 @@ func noteUncertainSend(stderr io.Writer, who string, sr ipeers.SendResponse, zh 
 	id := sanitizeCell(sr.MsgID)
 	if sr.Result == ipeers.ResultQueued {
 		if zh {
-			fmt.Fprintf(stderr, "%s: 訊息 %s 已排進對方的信箱（queued），會依序處理；不要重送（會重複）。\n", who, id)
+			fmt.Fprintf(stderr, "%s: 訊息 %s 已收進對方的信箱排隊（queued）；不要重送（可能會重複）。\n", who, id)
 		} else {
-			fmt.Fprintf(stderr, "%s: message %s is queued in the worker's mailbox and waits its turn. Do not send it again (it would arrive twice).\n", who, id)
+			fmt.Fprintf(stderr, "%s: message %s is queued in the worker's mailbox. Do not send it again (it could arrive twice).\n", who, id)
 		}
 		return
 	}
