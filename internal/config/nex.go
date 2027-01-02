@@ -38,6 +38,7 @@ type NexPeerConfig struct {
 	MaxPending   int    `toml:"max_pending,omitzero" json:"max_pending"`
 	WakeTemplate string `toml:"wake_template,omitempty" json:"wake_template"`
 	ReplyLine    string `toml:"reply_line,omitempty" json:"reply_line"`
+	Delivery     string `toml:"-" json:"-"`
 }
 
 // NexSandboxConfig names the sandbox profile ceiling (MaxProfile) and the

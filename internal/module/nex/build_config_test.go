@@ -41,6 +41,7 @@ func TestBuildOptionsFullMapping(t *testing.T) {
 			MaxPending:   0, // = Nexen's default once cfg.Validate() ran
 			WakeTemplate: "peer {{.FromName}}:\n{{.Text}}\n{{.ReplyLine}}",
 			ReplyLine:    "reply: pdx msg send {{.ReplyTo}}",
+			Delivery:     "native",
 		},
 	}
 
@@ -89,7 +90,7 @@ func TestBuildOptionsFullMapping(t *testing.T) {
 		MaxPending:   nexconfig.DefaultPeerMaxPending,
 		WakeTemplate: n.Peer.WakeTemplate,
 		ReplyLine:    n.Peer.ReplyLine,
-		Delivery:     nexconfig.PeerDeliveryPrompt, // Nexen's default; Purdex does not set it, and "native" must not arrive by a pin
+		Delivery:     nexconfig.PeerDeliveryNative,
 	}
 	if cfg.Peer != wantPeer {
 		t.Errorf("Config.Peer = %+v, want %+v", cfg.Peer, wantPeer)
@@ -134,7 +135,7 @@ func TestBuildOptionsPeerMailboxOffAndDefaults(t *testing.T) {
 		MaxPending:   5,
 		WakeTemplate: nexconfig.DefaultPeerWakeTemplate,
 		ReplyLine:    nexconfig.DefaultPeerReplyLine,
-		Delivery:     nexconfig.PeerDeliveryPrompt,
+		Delivery:     nexconfig.PeerDeliveryPrompt, // unset = Nexen's default: "native" must not arrive by a pin
 	}
 	if opts.Config.Peer != want {
 		t.Errorf("Config.Peer = %+v, want %+v", opts.Config.Peer, want)

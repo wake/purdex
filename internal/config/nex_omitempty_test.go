@@ -28,7 +28,7 @@ func writeAndRead(t *testing.T, cfg config.Config) (string, config.Config) {
 }
 
 // #1057: saving the Nex form must not add keys the user never set. The fields whose default is the zero value (claude_bin,
-// timeouts.*, peer.max_pending / wake_template / reply_line) are left out of the file when empty; an absent key reads back
+// timeouts.*, peer.max_pending / wake_template / reply_line / delivery) are left out of the file when empty; an absent key reads back
 // as the zero value, so the section means the same (max_pending is an integer: toml omitzero, since omitempty skips ints).
 // Mutation gate: drop omitempty from them → red.
 func TestWriteFile_LeavesOutEmptyNexFieldsWhoseDefaultIsZero(t *testing.T) {
@@ -37,7 +37,7 @@ func TestWriteFile_LeavesOutEmptyNexFieldsWhoseDefaultIsZero(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, got := writeAndRead(t, cfg)
-	for _, absent := range []string{"claude_bin", "[nex.timeouts]", "lease_ttl", "interrupt", "wake_template", "reply_line", "max_pending"} {
+	for _, absent := range []string{"claude_bin", "[nex.timeouts]", "lease_ttl", "interrupt", "wake_template", "reply_line", "max_pending", "delivery"} {
 		if strings.Contains(text, absent) {
 			t.Errorf("an unset %q was written:\n%s", absent, text)
 		}
@@ -55,8 +55,9 @@ func TestWriteFile_KeepsNexFieldsThatAreSet(t *testing.T) {
 	cfg.Nex.Peer.MaxPending = 8
 	cfg.Nex.Peer.WakeTemplate = "from {{.FromName}} ({{.FromMode}}, {{.MsgID}}):\n{{.Text}}\n{{.ReplyLine}}"
 	cfg.Nex.Peer.ReplyLine = "reply: pdx msg send {{.ReplyTo}} \"...\""
+	cfg.Nex.Peer.Delivery = "native"
 	text, got := writeAndRead(t, cfg)
-	for _, present := range []string{`claude_bin = "/opt/claude"`, "[nex.timeouts]", `lease_ttl = "5m"`, "max_pending = 8"} {
+	for _, present := range []string{`claude_bin = "/opt/claude"`, "[nex.timeouts]", `lease_ttl = "5m"`, "max_pending = 8", `delivery = "native"`} {
 		if !strings.Contains(text, present) {
 			t.Errorf("%q missing:\n%s", present, text)
 		}
