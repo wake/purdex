@@ -37,6 +37,9 @@ func (e *UsageError) Unwrap() error { return e.Err }
 // ErrNoCommit: the repository has no commit, so a local run cannot be recorded against one (the run itself needs none).
 var ErrNoCommit = errors.New("the repository has no commit to record a local run against")
 
+// ErrNoManifest: the repository declares no tasks.
+var ErrNoManifest = errors.New("has no " + ManifestPath)
+
 func usagef(format string, a ...any) error { return &UsageError{Err: fmt.Errorf(format, a...)} }
 
 // IsUsage reports whether err is a UsageError.
@@ -95,7 +98,7 @@ func WorkingManifest(ctx context.Context, dir, gitBin string) (*manifest.Manifes
 	m, err := manifest.Load(filepath.Join(root, ManifestPath))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, root, usagef("%s has no %s", root, ManifestPath)
+			return nil, root, usagef("%s %w", root, ErrNoManifest)
 		}
 		return nil, root, usagef("%v", err)
 	}
@@ -132,7 +135,7 @@ func Prepare(ctx context.Context, req Request) (*Prepared, error) {
 		snap = snapshot.SnapshotInfo{SHA: head, Root: root, Rel: "."}
 		if req.AdHoc == nil { // an undeclared command needs no manifest
 			if src, err = os.ReadFile(filepath.Join(root, ManifestPath)); err != nil {
-				return nil, usagef("%s has no %s", root, ManifestPath)
+				return nil, usagef("%s %w", root, ErrNoManifest)
 			}
 		}
 	} else {

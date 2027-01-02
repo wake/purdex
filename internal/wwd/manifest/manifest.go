@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -75,13 +76,17 @@ type LocalPolicy struct {
 	Kind ArgsKind
 }
 
-// Permits reports whether a call with n arguments may use the fast lane.
-func (p LocalPolicy) Permits(n int) bool {
-	if !p.Allowed {
-		return false
+// Permits reports whether a call with these arguments may use the fast lane. It is the one verdict: the hook's (entry.Match), the
+// one of `pdx test` and the fast lane's own. A package pattern that expands is over any count limit.
+func (p LocalPolicy) Permits(args []string) bool {
+	if !p.Allowed || p.Max < 0 {
+		return p.Allowed
 	}
-	return p.Max < 0 || n <= p.Max
+	return len(args) <= p.Max && !(p.Kind == ArgsPackages && slices.ContainsFunc(args, Recursive))
 }
+
+// Recursive says whether a package argument is a pattern that expands to many packages (`./internal/...`, `...`).
+func Recursive(a string) bool { return strings.Contains(a, "...") }
 
 // Task is one declared task.
 type Task struct {

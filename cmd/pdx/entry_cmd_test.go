@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -19,6 +20,7 @@ func entryRepo(t *testing.T) string {
 	// a queued task is only rewritten when some host can take it: these tests are about the rules of the manifest, so one can
 	withPool(t, wire.Pool{Peers: []wire.Peer{peerOf("mlab", true, true)}}, nil)
 	root := t.TempDir()
+	require.NoError(t, exec.Command("git", "init", "-q", root).Run())
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".wwd"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".wwd", "tasks.toml"), []byte("[entry]\nmode = \"deny\"\n[tasks.lint]\nrun = \"make lint\"\nargs = \"none\"\n"), 0o644))
 	return root

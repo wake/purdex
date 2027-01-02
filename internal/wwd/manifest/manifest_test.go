@@ -64,7 +64,7 @@ func TestParseSample(t *testing.T) {
 	if f.QueueTimeout != 2*time.Hour {
 		t.Fatalf("default queue timeout = %v", f.QueueTimeout)
 	}
-	if !f.Local.Permits(50) {
+	if !f.Local.Permits(make([]string, 50)) {
 		t.Fatal("local = true should permit any count")
 	}
 }
@@ -75,7 +75,7 @@ func TestParseDefaults(t *testing.T) {
 		t.Fatalf("default entry mode = %q", m.Entry.Mode)
 	}
 	a := m.Tasks["a"]
-	if a.Summary != "plain" || a.Timeout != 30*time.Minute || a.Local.Permits(0) {
+	if a.Summary != "plain" || a.Timeout != 30*time.Minute || a.Local.Permits(nil) {
 		t.Fatalf("defaults = %+v", a)
 	}
 }
@@ -128,10 +128,21 @@ args = "none"
 local = false
 `)
 	few := m.Tasks["few"].Local
-	if !few.Permits(2) || few.Permits(3) {
-		t.Fatalf("packages<=2: Permits(2)=%v Permits(3)=%v", few.Permits(2), few.Permits(3))
+	for _, c := range []struct {
+		args []string
+		want bool
+	}{{[]string{"./a", "./b"}, true}, {[]string{"./a", "./b", "./c"}, false}, {[]string{"./a/..."}, false}, {[]string{"./a", "..."}, false}} {
+		if few.Permits(c.args) != c.want {
+			t.Errorf("packages<=2: Permits(%q) = %v", c.args, !c.want)
+		}
 	}
-	if m.Tasks["off"].Local.Permits(0) {
+	if !(LocalPolicy{Allowed: true, Max: -1}).Permits([]string{"./a/..."}) {
+		t.Error("local=true has no limit: a pattern typed by hand runs here")
+	}
+	if !(LocalPolicy{Allowed: true, Max: 1, Kind: ArgsFiles}).Permits([]string{"src/[...slug].ts"}) {
+		t.Error("dots in a file name are no pattern")
+	}
+	if m.Tasks["off"].Local.Permits(nil) {
 		t.Fatal("local=false must not permit")
 	}
 }
@@ -237,7 +248,7 @@ func TestPurdexManifest(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"spa-file", "go-pkg"} {
-		if task := m.Tasks[name]; task != nil && !task.Local.Permits(1) {
+		if task := m.Tasks[name]; task != nil && !task.Local.Permits([]string{"x"}) {
 			t.Errorf("%s must be allowed on the local fast lane", name)
 		}
 	}

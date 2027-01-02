@@ -1,40 +1,39 @@
 package entry
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/wake/purdex/internal/wwd/manifest"
+	"github.com/wake/purdex/internal/wwd/submit"
 )
 
-var errNoManifest = errors.New("no manifest")
+// errBroken: a manifest is there and does not read.
+var errBroken = errors.New("the manifest does not read")
 
-func isNoManifest(err error) bool { return errors.Is(err, errNoManifest) }
-
-// findManifest looks for the repository's manifest from cwd upward. The first directory that has the manifest is the repo's root;
-// a directory that is a repository root (it has a .git, a directory or a linked worktree's file) and has none ends the search, so
-// a project inside another repository does not borrow that repository's manifest. An error that is not errNoManifest means a
-// manifest was found and does not read.
+// findManifest is the manifest `pdx test` would use in cwd, the one at the top of the git repository, and that directory spelled as in
+// cwd (git follows links: /var is /private/var). Any error means there is nothing to rewrite to.
 func findManifest(cwd string) (root string, m *manifest.Manifest, err error) {
-	dir := filepath.Clean(cwd)
-	for {
-		file := filepath.Join(dir, filepath.FromSlash(ManifestPath))
-		if st, serr := os.Stat(file); serr == nil && st.Mode().IsRegular() {
-			m, err = manifest.Load(file)
-			if err != nil {
-				return "", nil, fmt.Errorf("manifest %s: %v", file, err)
-			}
+	m, top, err := submit.WorkingManifest(context.Background(), cwd, "")
+	if err != nil {
+		if top != "" && !errors.Is(err, submit.ErrNoManifest) {
+			err = fmt.Errorf("%w: %v", errBroken, err)
+		}
+		return "", nil, err
+	}
+	want, err := os.Stat(top)
+	if err != nil {
+		return "", nil, err
+	}
+	for dir := filepath.Clean(cwd); ; dir = filepath.Dir(dir) {
+		if st, err := os.Stat(dir); err == nil && os.SameFile(st, want) {
 			return dir, m, nil
 		}
-		if _, gerr := os.Lstat(filepath.Join(dir, ".git")); gerr == nil {
-			return "", nil, fmt.Errorf("%w (%s) in the repository at %s", errNoManifest, ManifestPath, dir)
+		if dir == filepath.Dir(dir) {
+			return "", nil, fmt.Errorf("%s is a link into %s", cwd, top)
 		}
-		up := filepath.Dir(dir)
-		if up == dir {
-			return "", nil, fmt.Errorf("%w (%s) above %s", errNoManifest, ManifestPath, cwd)
-		}
-		dir = up
 	}
 }

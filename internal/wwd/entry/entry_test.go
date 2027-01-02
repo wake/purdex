@@ -47,6 +47,7 @@ func repo(t *testing.T, mode string) string {
 	t.Helper()
 	root := t.TempDir()
 	src := []byte(replaceMode(manifestSrc, mode))
+	gitInit(t, root)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".wwd"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".wwd", "tasks.toml"), src, 0o644))
 	for _, d := range []string{"spa/src/lib", "internal/foo", "tests"} {
@@ -206,6 +207,7 @@ func TestMatch_ThePurdexManifest(t *testing.T) {
 // Two tasks of one shape (a development one and a merge one): a command typed by hand is the lowest class, then the first name.
 func TestMatch_SameShapeTakesTheLowestClass(t *testing.T) {
 	root := t.TempDir()
+	gitInit(t, root)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".wwd"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".wwd", "tasks.toml"), []byte(`
 [tasks.a-merge]
@@ -231,6 +233,7 @@ args  = "packages"
 // A flag whose value is an output file of the worker's is the task's alone: a caller who types it is not running the task.
 func TestMatch_OutputFlagsAreNotTheCallers(t *testing.T) {
 	root := t.TempDir()
+	gitInit(t, root)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".wwd"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".wwd", "tasks.toml"), []byte(`
 [entry]
@@ -291,6 +294,7 @@ func TestMatch_TheDirectoryDecidesForATaskWithoutArguments(t *testing.T) {
 // second value after the first.
 func TestMatch_ASameFlagWithAnotherValueIsNotTheTask(t *testing.T) {
 	root := t.TempDir()
+	gitInit(t, root)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".wwd"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".wwd", "tasks.toml"), []byte("[entry]\nmode = \"deny\"\n[tasks.go-pass]\nrun = \"go test -count=1\"\nargs = \"pass\"\nlocal = true\n"), 0o644))
 	r := Match(root, []string{"go", "test", "-count=1", "-run", "X"})
@@ -315,11 +319,13 @@ func TestMatch_LeavesWhatIsNotItsOwn(t *testing.T) {
 	assert.Equal(t, ActionNone, Match(root, nil).Action)
 
 	bare := t.TempDir()
+	gitInit(t, bare)
 	r := Match(bare, []string{"go", "test", "./..."})
 	assert.Equal(t, ActionNone, r.Action)
-	assert.Contains(t, r.Reason, "no manifest")
+	assert.Contains(t, r.Reason, "has no .wwd/tasks.toml")
 
 	bad := t.TempDir()
+	gitInit(t, bad)
 	require.NoError(t, os.MkdirAll(filepath.Join(bad, ".wwd"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(bad, ".wwd", "tasks.toml"), []byte("[tasks.x\n"), 0o644))
 	r = Match(bad, []string{"go", "test", "./..."})
