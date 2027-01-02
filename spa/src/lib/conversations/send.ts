@@ -5,6 +5,7 @@
 // connection and `text_left_in_terminal` MAY have run: the caller never resends those by itself. The mod-route kinds (dropped / busy / timeout /
 // no_mod / not_owner) are what the INTERRUPT route still answers; no submit produces them any more.
 import { pinnedHostFetch } from '../host-api'
+import { useNexHostStore } from '../../stores/useNexHostStore'
 import { isDestructive } from './send-plan'
 import { refusalMessage, type Reset } from './send-refusal'
 
@@ -140,15 +141,17 @@ export type RecallOutcome =
 /**
  * POST /api/sessions/{code}/recall (K-2b): `clientMsgId` is the user action's id; a lost connection is retried ONCE with the same id (the daemon
  * records every answer after Up under it and replays it, so a retry never presses Up twice), then the take-back `may_have_popped`.
+ * `sessionId` is named unless the daemon is known not to find that conversation (`namesOwner`); the body is built once, so the retry sends the same one.
  */
-export async function recallTyped(hostId: string, target: SubmitTarget, clientMsgId: string): Promise<RecallOutcome> {
+export async function recallTyped(hostId: string, target: SubmitTarget, clientMsgId: string, sessionId?: string): Promise<RecallOutcome> {
+  const body = JSON.stringify({ client_msg_id: clientMsgId, expected_tmux_instance: target.instance, ...(sessionId && namesOwner(hostId) ? { expected_session_id: sessionId } : {}) })
   const attempt = async (): Promise<RecallOutcome | null> => {
     const ac = new AbortController()
     const timer = setTimeout(() => ac.abort(), SUBMIT_TIMEOUT_MS)
     try {
       const res = await pinnedHostFetch(hostId, `/api/sessions/${encodeURIComponent(target.code)}/recall`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ac.signal,
-        body: JSON.stringify({ client_msg_id: clientMsgId, expected_tmux_instance: target.instance }),
+        body,
       })
       let json: { outcome?: string; reason?: string; error?: string; text?: string; recalled?: RecalledRow[] } | null = null
       try { json = await res.json() } catch { /* no JSON body: the status alone */ }
@@ -173,10 +176,10 @@ export async function recallTyped(hostId: string, target: SubmitTarget, clientMs
 }
 
 /** The terminal's take-back: one NEW id per call (per user action); no target sends nothing. */
-export const typedRecall = (hostId: string, target: () => SubmitTarget | null) => async (): Promise<RecallOutcome> => {
+export const typedRecall = (hostId: string, sessionId: string, target: () => SubmitTarget | null) => async (): Promise<RecallOutcome> => {
   const t = target()
   if (!t || !t.code || !t.instance) return { kind: 'not_run', reason: 'no_instance', status: 0 }
-  return recallTyped(hostId, t, newClientMsgId())
+  return recallTyped(hostId, t, newClientMsgId(), sessionId)
 }
 
 /** How a send-now ended (mirrors the daemon's /send-now, plan §1.3): Claude Code's queue went out now, nothing was sent, or it may have. */
@@ -235,7 +238,7 @@ export function sendNowMessage(o: SendNowOutcome): OutcomeMessage {
   return { key: 'deck.sendnow.refused.other', params: { code: o.reason || '-' }, tone: 'error' }
 }
 
-const RECALL_REASONS = new Set(['input_not_empty', 'recall_mismatch', 'nothing_queued', 'recall_unsupported', 'recall_too_long', 'input_not_cleared', 'busy'])
+const RECALL_REASONS = new Set(['input_not_empty', 'recall_mismatch', 'nothing_queued', 'recall_unsupported', 'recall_too_long', 'input_not_cleared', 'busy', 'owner_changed'])
 
 /** The message for a take-back that did not bring the text back (i18n keys under deck.recall). */
 export function recallMessage(o: Exclude<RecallOutcome, { kind: 'back' }>): OutcomeMessage {
@@ -258,6 +261,13 @@ export const unboundSendPort = (hostId: string, sessionId: string): SendPort => 
 })
 
 /**
+ * Whether a submit or a take-back names the conversation, read at the moment of the request. An UNKNOWN capability (not read yet, or a failed
+ * `/api/info`) names it too: at worst an old daemon refuses a named send, while an unnamed one can go into another conversation.
+ */
+// COMPAT(named-owner) revisit:2027-04-30 所有在用的 daemon 都宣告 sessions.named_owner.v1 之後，拿掉判斷、一律指名
+const namesOwner = (hostId: string): boolean => useNexHostStore.getState().byHost[hostId]?.daemonCapabilities?.includes('sessions.named_owner.v1') !== false
+
+/**
  * The terminal's port (K-2): submit types through the daemon, `target()` is read at each call so a generation stamped later is the one sent;
  * no target sends nothing. Interrupt stays on the mod route.
  */
@@ -265,7 +275,7 @@ export const typedSendPort = (hostId: string, sessionId: string, target: () => S
   submit: async (text, id, o) => {
     const t = target()
     if (!t || !t.code || !t.instance) return { kind: 'no_instance' }
-    const out = await submitTyped(hostId, t, text, id, o?.sameSession || o?.reset ? sessionId : undefined, o?.reset)
+    const out = await submitTyped(hostId, t, text, id, o?.sameSession || o?.reset || namesOwner(hostId) ? sessionId : undefined, o?.reset)
     return out.kind === 'rejected' ? { ...out, typed: true } : out
   },
   interrupt: () => interruptSession(hostId, sessionId),

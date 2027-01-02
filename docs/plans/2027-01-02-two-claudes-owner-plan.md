@@ -33,9 +33,9 @@
 | 步驟 | 檔案 | 內容 |
 |---|---|---|
 | 1 | `useNexHostStore.ts` | 能力的 selector，照 `submit_reset` 的寫法 |
-| 2 | `send.ts`、`terminal-adapter.ts` | `typedSendPort` 與 `typedRecall`（adapter 要把 session id 傳給收回）：daemon 有能力時一律帶 `expected_session_id`，沒有時照今天 |
+| 2 | `send.ts`、`terminal-adapter.ts` | `typedSendPort` 與 `typedRecall`（adapter 要把 session id 傳給收回）：一律帶 `expected_session_id`，只有明確沒宣告能力的 daemon 照今天 |
 | 3 | `send-refusal.ts`、兩份語系檔 | `not_in_front`，`terminal: true`（只有一般送出會遇到） |
-| 4 | `send.ts` 的 `RECALL_REASONS`、語系檔 | 收回的 `owner_changed`：「沒有收回：終端機目前是另一個對話」 |
+| 4 | `send.ts` 的 `RECALL_REASONS`、語系檔 | 收回的 `owner_changed`：「沒有拉回：終端機目前是另一個對話」 |
 
 測試：有能力時一般送出與收回都帶；沒有時請求內容和今天逐字相同；新代碼有專用的字與到終端機的動作。`send-queue.ts` 不動。
 

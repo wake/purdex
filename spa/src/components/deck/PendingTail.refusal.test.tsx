@@ -73,6 +73,7 @@ describe.each(['deck', 'chat'] as const)('a refused message (%s)', (layout) => {
     ['pane_busy', {}, 'Not sent: the terminal is scrolled back', RESET],
     ['waiting', {}, 'Not sent: the terminal is waiting for your answer', TERM],
     ['dialog_open', {}, 'Not sent: the terminal is waiting for your answer', TERM],
+    ['not_in_front', {}, "Not sent: this conversation is not in the terminal's foreground (it may be suspended)", TERM],
     ['not_claude', {}, 'Not sent: Claude Code is not running in this terminal', TERM],
     ['tmux_unavailable', {}, 'Not sent: the terminal did not respond; try again shortly', TERM],
     ['no_owner_yet', {}, "Not sent: the terminal's input box cannot be seen right now; try again shortly", TERM],
