@@ -224,12 +224,15 @@ func TestRemoteKillSession_GoneButStillRunningIsNotKilled(t *testing.T) {
 	})
 }
 
-// A row that recorded no process cannot be shown to have ended.
+// A row that recorded no process cannot be shown to have ended (the real SameProcess errors on it, for ever): left, not retried.
 func TestRemoteKillSession_ARowWithoutAProcessIsNotKilled(t *testing.T) {
 	f, _ := spawnedRemote(t)
 	if _, err := f.m.store.db.Exec(`UPDATE remote_members SET pid = 0, proc_start = '' WHERE mk = ?`, cmdUUID1); err != nil {
 		t.Fatal(err)
 	}
+	f.origins.mu.Lock()
+	f.origins.procErr = errors.New("process 0: start time cannot be verified")
+	f.origins.mu.Unlock()
 	f.killSpawned("gone")
 	f.wantNoTmuxKill()
 }
