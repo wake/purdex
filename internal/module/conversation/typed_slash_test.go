@@ -146,6 +146,27 @@ func TestTypedSlash_AReplayDoesNotAskAgain(t *testing.T) {
 	assert.Equal(t, 1, s.keys.n())
 }
 
+// Another request of the id sent the command while this one was still asking: "not sent" would make the App send it twice.
+func TestTypedSlash_ARefusalLooksForTheIdAgain(t *testing.T) {
+	s := newSlashTyped(t)
+	elsewhere := s.owner
+	elsewhere.Cwd = "/elsewhere"
+	s.mod.td.owners = tResolver{found: true, owner: elsewhere}
+	answer(t, s.submit("warm", "/context"), 200, "handed", "fill", "")
+	var other *httptest.ResponseRecorder
+	s.onAsk = func() {
+		s.mod.td.owners = tResolver{found: true, owner: elsewhere} // its list is known
+		other = s.submit("d1", "/context")
+		s.qErr = errors.New("boom")
+	}
+	s.mod.td.owners = tResolver{found: true, owner: s.owner}
+	w := s.submit("d1", "/context")
+	require.NotNil(t, other)
+	answer(t, other, 200, "handed", "fill", "")
+	answer(t, w, 200, "handed", "fill", "")
+	assert.Equal(t, 2, s.keys.n(), "the warm-up and d1 once")
+}
+
 func TestTypedSlash_TheOwnerMustBeTheSameRunInTheSameDirectory(t *testing.T) {
 	for name, change := range map[string]func(*agent.PaneOwner){
 		"frame":      func(o *agent.PaneOwner) { o.FrameID = "f2" },
@@ -185,6 +206,21 @@ func TestTypedSlash_OnlyAnIdleSessionTakesACommand(t *testing.T) {
 	s := newSlashTyped(t)
 	s.light.seq = []string{"running"}
 	answer(t, s.submit("i2", "hello"), 200, "handed", "fill", "")
+}
+
+// The owner lookup's status may be old: it proves nothing, and a reset would already have replaced the draft.
+func TestTypedSlash_ALightThatCannotBeReadIsNotIdle(t *testing.T) {
+	for _, route := range []string{"submit", "submit-reset"} {
+		t.Run(route, func(t *testing.T) {
+			s := newSlashTyped(t)
+			o := s.owner
+			o.Status = "idle"
+			s.mod.td.owners = tResolver{found: true, owner: o}
+			s.light.seq = []string{"!"}
+			answer(t, s.on(route, "l1", resetReq{"text": "/context"}), 409, "refused", "", "command_needs_idle")
+			s.untouched(t)
+		})
+	}
 }
 
 func TestTypedSlash_TheLightIsReadAgainBeforeTheEnter(t *testing.T) {

@@ -113,7 +113,9 @@ func (m *Module) sessionSubmit(w http.ResponseWriter, r *http.Request, reset boo
 		return
 	}
 	if slash && !m.terminalAllows(r.Context(), owner.Cwd, name) { // before the locks: asking can take seconds
-		fail(w, http.StatusBadRequest, "needs_terminal")
+		if !m.answerKnown(w, td, in.ClientMsgID, tune) { // another request of the id may have sent it meanwhile
+			fail(w, http.StatusBadRequest, "needs_terminal")
+		}
 		return
 	}
 	// From here the message is followed (stage received); the handler's answer decides its last stage. A replay answered under
@@ -156,7 +158,12 @@ func (m *Module) sessionSubmit(w http.ResponseWriter, r *http.Request, reset boo
 	if !m.paneIsUnique(w, r, td, again) {
 		return
 	}
-	light := m.lightOf(again)
+	light := ""
+	if slash { // the owner lookup's light may be old: not proof of idle
+		light, _ = m.freshLight(again)
+	} else {
+		light = m.lightOf(again)
+	}
 	if light == "waiting" {
 		refuse(w, http.StatusConflict, "waiting")
 		return
