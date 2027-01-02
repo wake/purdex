@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wake/purdex/internal/convmodel"
@@ -52,6 +53,8 @@ type Source struct {
 	Lifetime context.Context
 	// FrameID is the confirmed owning frame of a live source (the Resolver sets it; the Entry ignores it).
 	FrameID string
+	// Stats, when set, is filled by Refresh; nil: nothing is timed.
+	Stats *ReadStats
 }
 
 // RefreshResult says what a Refresh did to the model.
@@ -136,6 +139,11 @@ type Entry struct {
 	snap    convmodel.Conversation
 	snapRev uint64
 	snapOK  bool
+	copied  atomic.Pointer[copyMark] // the last deep copy (conv)
+
+	born     atomic.Uint32 // why the entry started empty (cacheResults); the cache reads it without mu
+	everRead atomic.Bool   // a Refresh has completed
+	filled   bool          // the content is that of a completed read
 
 	// feedHook, when set (tests only), stands in for the normalizer's Feed, to make it report a gap.
 	feedHook func(off int64, line []byte) ([]convmodel.Change, error)
@@ -211,11 +219,44 @@ func (e *Entry) bump(changes []convmodel.Change) {
 // current one. That read does not end with ctx: the entry holds either everything or nothing, so nobody sees half a
 // history. Until the current file has its first timestamp the earlier ones cannot be told, and it is read alone. So it is
 // when the search stops at its bound: it is tried again after searchRetry, and what it then finds starts a new epoch.
-func (e *Entry) Refresh(ctx context.Context, src Source) (RefreshResult, error) {
+func (e *Entry) Refresh(ctx context.Context, src Source) (res RefreshResult, err error) {
+	st := src.Stats
+	var asked time.Time
+	if st != nil {
+		asked = time.Now()
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	var res RefreshResult
+	var search time.Duration
+	var from int64
+	if st != nil {
+		locked := time.Now()
+		st.Lock += locked.Sub(asked)
+		wasFilled, born := e.filled, e.bornResult()
+		from = e.norm.Next()
+		defer func() {
+			if res.Reset {
+				from = 0
+			}
+			st.Search += search
+			st.Bytes = e.norm.Next()
+			st.NewBytes += max(0, st.Bytes-from)
+			// a retry of the same request must not turn the miss that the first attempt made into a hit
+			if st.Cache == "" || st.Cache == CacheHit {
+				switch {
+				case !wasFilled:
+					st.Cache = born
+				case res.Reset:
+					st.Cache = CacheReset
+				default:
+					st.Cache = CacheHit
+				}
+			}
+			st.Done = time.Now()
+			st.Parse += st.Done.Sub(locked) - search
+		}()
+	}
 	size, err := src.File.Size()
 	if err != nil {
 		return res, err
@@ -224,7 +265,9 @@ func (e *Entry) Refresh(ctx context.Context, src Source) (RefreshResult, error) 
 	joined := e.joined && !restart
 	var earlier []Segment
 	if !joined && src.Earlier != nil && (restart || !time.Now().Before(e.searchAt)) && firstStamp(src.File) != 0 {
+		began := time.Now()
 		earlier, err = src.Earlier(ctx)
+		search = time.Since(began)
 		if err != nil && !errors.Is(err, ErrLookupBound) {
 			return res, err // the entry is as it was
 		}
@@ -259,12 +302,19 @@ func (e *Entry) Refresh(ctx context.Context, src Source) (RefreshResult, error) 
 		startRev = 0
 	}
 	if err != nil {
-		if len(earlier) > 0 || errors.Is(err, convmodel.ErrGap) { // nothing of a read that did not finish
+		emptied := len(earlier) > 0 || errors.Is(err, convmodel.ErrGap)
+		if emptied { // nothing of a read that did not finish
 			e.newEpoch()
 			e.identity, e.joined = "", false
 		}
+		if e.filled && (emptied || res.Reset) { // what was read is gone: the next read is a reset
+			e.setBorn(CacheReset)
+			e.filled = false
+		}
 		return res, err
 	}
+	e.filled = true
+	e.everRead.Store(true)
 	// live, status and backend are one reading of the owner: a reading older than the one held changes none of them
 	if stale := !src.StatusAt.IsZero() && src.StatusAt.Before(e.statusAt); !stale {
 		e.bump(e.norm.SetLive(src.Live))
@@ -411,7 +461,10 @@ func sameQueued(a, b []convmodel.Queued) bool {
 // The caller holds mu.
 func (e *Entry) conv() *convmodel.Conversation {
 	if !e.snapOK || e.snapRev != e.rev {
+		began := time.Now()
 		e.snap = e.norm.Conversation()
+		done := time.Now()
+		e.copied.Store(&copyMark{done, done.Sub(began)})
 		e.snapRev = e.rev
 		e.snapOK = true
 	}

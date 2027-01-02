@@ -37,6 +37,10 @@ type Cache struct {
 	idle    time.Duration
 	now     func() time.Time
 	newNorm func(sessionID string) Normalizer
+	// gone is why each dropped conversation was dropped, until it is read again; goneFull: it overflowed once, so a
+	// conversation it does not hold may not be a first one.
+	gone     map[string]CacheResult
+	goneFull bool
 }
 
 type cached struct {
@@ -48,7 +52,7 @@ type cached struct {
 
 // NewCache returns an empty cache.
 func NewCache(o CacheOptions) *Cache {
-	c := &Cache{entries: map[string]*cached{}, max: o.Max, idle: o.Idle, now: o.Now, newNorm: o.New}
+	c := &Cache{entries: map[string]*cached{}, gone: map[string]CacheResult{}, max: o.Max, idle: o.Idle, now: o.Now, newNorm: o.New}
 	if c.max <= 0 {
 		c.max = DefaultMaxEntries
 	}
@@ -85,6 +89,12 @@ func (c *Cache) Acquire(ctx context.Context, sessionID string) (*Entry, func(), 
 			return nil, nil, ErrBusy
 		}
 		ce = &cached{entry: newEntry(sessionID, c.newNorm)}
+		if why, dropped := c.gone[sessionID]; dropped {
+			ce.entry.setBorn(why)
+			delete(c.gone, sessionID)
+		} else if c.goneFull {
+			ce.entry.setBorn(CacheOther)
+		}
 		c.entries[sessionID] = ce
 	}
 	ce.pins++
@@ -144,7 +154,7 @@ func (c *Cache) Len() int {
 func (c *Cache) sweepIdle(now time.Time) {
 	for id, ce := range c.entries {
 		if ce.pins == 0 && now.Sub(ce.lastUsed) >= c.idle {
-			delete(c.entries, id)
+			c.drop(id, ce, CacheIdle)
 		}
 	}
 }
@@ -163,7 +173,23 @@ func (c *Cache) evictOldestUnpinned() bool {
 		}
 	}
 	if found {
-		delete(c.entries, oldest)
+		c.drop(oldest, c.entries[oldest], CacheEvicted)
 	}
 	return found
+}
+
+// drop removes an entry and records why the next one of this conversation starts empty: why for one that was read, else
+// the reason it was itself created with. c.mu is held; the entry's lock is not taken (a slow read would stall the cache).
+func (c *Cache) drop(id string, ce *cached, why CacheResult) {
+	delete(c.entries, id)
+	if !ce.entry.everRead.Load() {
+		if why = ce.entry.bornResult(); why == CacheFirst {
+			return
+		}
+	}
+	if len(c.gone) >= goneMax {
+		clear(c.gone)
+		c.goneFull = true
+	}
+	c.gone[id] = why
 }

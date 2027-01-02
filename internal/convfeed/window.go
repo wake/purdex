@@ -3,6 +3,7 @@ package convfeed
 import (
 	"encoding/json"
 	"sort"
+	"time"
 
 	"github.com/wake/purdex/internal/convmodel"
 	"github.com/wake/purdex/internal/convmodel/ccnorm"
@@ -38,6 +39,7 @@ type View struct {
 	WindowResult
 	Header Header
 	Cursor string
+	Waited time.Duration // how long the entry's lock was waited for
 }
 
 // View is Window plus the header and cursor of the same instant. envelope is given that header and cursor and returns
@@ -47,10 +49,10 @@ type View struct {
 // enc encodes one turn the way the caller will put it on the wire (so the budget measures what is really sent, e.g. with
 // the API's per-item index); nil is the model's own JSON.
 func (e *Entry) View(turns, before int, envelope func(h Header, cursor string) func([]byte) bool, enc TurnEncoder) View {
-	e.mu.Lock()
+	waited := e.lockTimed()
 	defer e.mu.Unlock()
 	h, cur := e.headerLocked(), e.cursorLocked()
-	return View{WindowResult: e.windowLocked(turns, before, envelope(h, cur), enc), Header: h, Cursor: cur}
+	return View{WindowResult: e.windowLocked(turns, before, envelope(h, cur), enc), Header: h, Cursor: cur, Waited: waited}
 }
 
 // ViewAround is View centred on the turn that holds the item itemID: the `turns` turns around it, as close to the middle
@@ -59,7 +61,7 @@ func (e *Entry) View(turns, before int, envelope func(h Header, cursor string) f
 // not in the window: its turn alone is over the cap and the oldest items that were dropped include it (the caller says
 // so instead of answering with a window that silently lacks what was asked for).
 func (e *Entry) ViewAround(turns int, itemID string, envelope func(h Header, cursor string) func([]byte) bool, enc TurnEncoder) (v View, ok, shown bool) {
-	e.mu.Lock()
+	waited := e.lockTimed()
 	defer e.mu.Unlock()
 	all := e.conv().Turns
 	pos := -1
@@ -73,7 +75,7 @@ find:
 		}
 	}
 	if pos < 0 {
-		return View{}, false, false
+		return View{Waited: waited}, false, false
 	}
 	start := pos - (turns-1)/2
 	if start+turns > len(all) {
@@ -92,7 +94,7 @@ find:
 	if !w.OverBudget && (w.FirstIndex < 0 || all[pos].Index < w.FirstIndex) {
 		w = e.windowLocked(turns, all[pos].Index+1, budget, enc)
 	}
-	v = View{WindowResult: w, Header: h, Cursor: cur}
+	v = View{WindowResult: w, Header: h, Cursor: cur, Waited: waited}
 	target := all[pos].Index
 	for _, t := range w.Turns {
 		if t.Index != target {
@@ -225,4 +227,11 @@ func joinArray(parts [][]byte) []byte {
 		out = append(out, p...)
 	}
 	return append(out, ']')
+}
+
+// lockTimed takes mu and says how long that took.
+func (e *Entry) lockTimed() time.Duration {
+	asked := time.Now()
+	e.mu.Lock()
+	return time.Since(asked)
 }
