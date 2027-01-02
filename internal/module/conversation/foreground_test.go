@@ -13,6 +13,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/wake/purdex/internal/config"
+	"github.com/wake/purdex/internal/core"
+	"github.com/wake/purdex/internal/module/agent"
+	"github.com/wake/purdex/internal/module/session"
+	"github.com/wake/purdex/internal/promptq"
+	"github.com/wake/purdex/internal/tmux"
 )
 
 // tFront is the foreground question, faked: it records the pids asked about.
@@ -214,4 +221,20 @@ func TestInForeground_RealPsInAPrivateTmux(t *testing.T) {
 	second := start("second")
 	is(second, true, "the second is in front")
 	is(first, false, "the first stays behind")
+}
+
+// The daemon's own wiring (not the fakes'): a nil question would panic on the first blind send.
+func TestTypedDeps_TheDaemonsServicesAskTheRealForeground(t *testing.T) {
+	c := core.New(core.CoreDeps{Config: &config.Config{}, Tmux: tmux.NewRealExecutor(), Registry: core.NewServiceRegistry()})
+	c.Registry.Register(promptq.Key, promptq.New(&tOwners{}))
+	c.Registry.Register(session.RegistryKey, tSessions{tInst})
+	c.Registry.Register(agent.OwnerResolverKey, tResolver{})
+	c.Registry.Register(agentKey, &tPanes{})
+	td := (&Module{core: c}).typedDeps()
+	if td == nil || td.foreground == nil {
+		t.Fatalf("typed deps = %+v", td)
+	}
+	if _, err := td.foreground(context.Background(), 0); err == nil {
+		t.Fatal("not inForeground: no pid must be an error")
+	}
 }
