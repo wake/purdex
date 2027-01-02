@@ -191,15 +191,15 @@ func TestMatch_NoMatchFallsToTheMode(t *testing.T) {
 func TestMatch_ThePurdexManifest(t *testing.T) {
 	root, err := filepath.Abs("../../..")
 	require.NoError(t, err)
-	r := Match(root, []string{"go", "test", "./internal/wwd/entry/"})
+	r := matchPurdex(t, root, []string{"go", "test", "./internal/wwd/entry/"})
 	assert.Equal(t, ActionRewrite, r.Action)
 	assert.Equal(t, "go-pkg", r.Task)
 	assert.Equal(t, []string{"./internal/wwd/entry/"}, r.Args)
-	r = Match(filepath.Join(root, "spa"), []string{"npx", "vitest", "run", "src/lib/crypto-hash.test.ts"})
+	r = matchPurdex(t, filepath.Join(root, "spa"), []string{"npx", "vitest", "run", "src/lib/crypto-hash.test.ts"})
 	assert.Equal(t, ActionRewrite, r.Action)
 	assert.Equal(t, "spa-file", r.Task)
 	assert.Equal(t, []string{"src/lib/crypto-hash.test.ts"}, r.Args)
-	r = Match(filepath.Join(root, "spa"), []string{"pnpm", "tsc", "-b"})
+	r = matchPurdex(t, filepath.Join(root, "spa"), []string{"pnpm", "tsc", "-b"})
 	assert.Equal(t, ActionRewrite, r.Action)
 	assert.Equal(t, "tsc", r.Task)
 }

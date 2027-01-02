@@ -165,6 +165,13 @@ var (
 
 // Load reads and parses a manifest file.
 func Load(file string) (*Manifest, error) {
+	st, err := os.Stat(file)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() { // a link to a device, a FIFO: reading it may never end
+		return nil, fmt.Errorf("manifest: %s is not a regular file", file)
+	}
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return nil, err

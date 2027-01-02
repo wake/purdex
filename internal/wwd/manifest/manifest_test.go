@@ -1,6 +1,8 @@
 package manifest
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -318,5 +320,16 @@ db_env = "db"
 	}
 	if h("plain") != h("named") {
 		t.Fatal("the default db_env and an explicit db hash differently")
+	}
+}
+
+// A repository may hold a link to a device: reading /dev/zero never ends, so nothing but a regular file is read.
+func TestLoadReadsOnlyARegularFile(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "tasks.toml")
+	if err := os.Symlink(os.DevNull, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(link); err == nil || !strings.Contains(err.Error(), "regular file") {
+		t.Errorf("a link to a device: err = %v", err)
 	}
 }
