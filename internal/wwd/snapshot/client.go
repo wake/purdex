@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/wake/purdex/internal/redact"
 )
 
 // The worker's side of GET /v1/jobs/{id}/snapshot (WWD spec §4.3): a Client keeps its connections to the origin alive (a new one cost
@@ -147,6 +149,6 @@ func (c *Client) get(ctx context.Context, jobID string, q url.Values) (io.ReadCl
 			}
 			continue
 		}
-		return nil, &OriginError{Status: resp.StatusCode, Body: strings.TrimSpace(string(body))}
+		return nil, &OriginError{Status: resp.StatusCode, Body: redact.Text(strings.TrimSpace(string(body)))}
 	}
 }

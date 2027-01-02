@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,4 +43,16 @@ func TestGitsWordsCarryNoCredential(t *testing.T) {
 			check(t, string(body))
 		})
 	}
+}
+
+// An origin from before it masked git's words answers with them as they came; the worker writes what an origin said to its own log.
+func TestWhatAnOldOriginSaysIsMasked(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "snapshot: fatal: unable to access 'https://fakeuser:fake-do-not-leak@example.invalid/x.git/': 403", http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	_, err := NewClient(srv.URL, "t").Tar(t.Context(), "j_1", wire.NewClaimID())
+	var oe *OriginError
+	require.ErrorAs(t, err, &oe)
+	assert.Equal(t, "snapshot: fatal: unable to access 'https://[redacted]@example.invalid/x.git/': 403", oe.Body)
 }
