@@ -42,6 +42,14 @@ func (h *hungKiller) KillSessionIfInstanceBounded(string, string) (bool, error) 
 	return false, fmt.Errorf("tmux if-shell kill-session: %w", ctx.Err())
 }
 
+func (h *hungKiller) KillSessionIfTagged(string, string, string, string) (bool, error) {
+	return h.KillSessionIfInstance("", "")
+}
+
+func (h *hungKiller) KillSessionIfTaggedBounded(string, string, string, string) (bool, error) {
+	return h.KillSessionIfInstanceBounded("", "")
+}
+
 // Stop joins the spawn runners. With a tmux that never answers the kill, the runner's abort and its one reap each end at their
 // deadline and nothing tries again: Stop returns, and the log names the op and the reason only.
 func TestSpawnKill_AHungTmuxDoesNotHoldStop(t *testing.T) {
@@ -125,6 +133,10 @@ type noBoundedKill struct {
 func (n noBoundedKill) KillSessionIfInstanceBounded(a, b string) (bool, error) {
 	n.t.Error("closing a member has a deadline: a timeout gives the member back as active, it can be released, and the late kill then ends a session that is no longer the team's (#4526)")
 	return n.KillSessionIfInstance(a, b)
+}
+
+func (n noBoundedKill) KillSessionIfTaggedBounded(a, b, _, _ string) (bool, error) {
+	return n.KillSessionIfInstanceBounded(a, b)
 }
 
 func TestSpawnKill_ClosingAMemberHasNoDeadline(t *testing.T) {

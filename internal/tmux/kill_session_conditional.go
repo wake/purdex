@@ -43,6 +43,8 @@ type ConditionalKills interface {
 	// something else about the session that they did not have while the kill was waited for. Where a person or a lead acts on
 	// the answer (closing a member, a hand-off), use the plain one.
 	KillSessionIfInstanceBounded(sessionID, expectedInstance string) (killed bool, err error)
+	// KillSessionIfTaggedBounded is KillSessionIfTagged with that deadline, for the same callers only.
+	KillSessionIfTaggedBounded(sessionID, expectedInstance, option, value string) (killed bool, err error)
 }
 
 // conditionalKillArgs builds the single tmux invocation: the condition,
@@ -133,6 +135,15 @@ func (r *RealExecutor) KillSessionIfInstance(sessionID, expectedInstance string)
 // KillSessionIfInstanceBounded is KillSessionIfInstance with a deadline; see ConditionalKills for who may use it.
 func (r *RealExecutor) KillSessionIfInstanceBounded(sessionID, expectedInstance string) (bool, error) {
 	args, err := conditionalKillArgs(sessionID, expectedInstance)
+	if err != nil {
+		return false, err
+	}
+	return r.runBoundedKill(sessionID, args)
+}
+
+// KillSessionIfTaggedBounded is KillSessionIfTagged with a deadline; see ConditionalKills for who may use it.
+func (r *RealExecutor) KillSessionIfTaggedBounded(sessionID, expectedInstance, option, value string) (bool, error) {
+	args, err := conditionalKillTaggedArgs(sessionID, expectedInstance, option, value)
 	if err != nil {
 		return false, err
 	}
