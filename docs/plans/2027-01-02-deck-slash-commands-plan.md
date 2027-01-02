@@ -33,11 +33,11 @@ codex 審過一輪（15 條，全部採納，2027-01-02）。這份寫 PR 1a、1
 **T2　問清單** `internal/slashcmds/query.go`
 - `Query(ctx, Options{Bin, Cwd, Sources, Env}) (Answer, error)`。argv 由一個函式組：`-p --input-format stream-json --output-format stream-json --verbose --setting-sources <s> --strict-mcp-config --settings {"disableAllHooks":true} --tools ""`。`--settings` 直接給 JSON 字串（已用真的 CLI 確認：有回應、hook 沒有跑）。
 - 送 `initialize`，逐行讀到同一個 request_id 的 `control_response`。只解析 `commands`、`models` 的指定欄位。stdout 上限 4 MiB；stderr 丟掉，只記長度。錯誤訊息不含回應內容。
-- 收尾用標準函式庫的機制：`execstat.CommandContext` 加 `Setpgid`、`cmd.Cancel`（對自己的群組送 SIGKILL，走可替換的接縫）、`cmd.WaitDelay` 2 秒。`Cancel` 只在 `Wait` 回來之前會被呼叫，所以不會對已回收的群組送訊號；`WaitDelay` 保證後代拿著 stdout 也不會卡住。收到回應就關 stdin，2 秒內沒結束就取消 ctx。逾時、超量輸出、管線錯誤都走同一條：取消 → `Wait` → 回錯誤。
+- 收尾：收到回應就關 stdin，等它自己結束，最多 2 秒。之後不論結果如何，都先對自己的群組送 SIGKILL 再 `Wait`（走可替換的接縫）。還沒回收之前 pid 不會被重用，所以不會打到別人的群組，它留下的後代也一起結束。逾時、超量輸出、管線錯誤走同一條。
 - 測試用測試程式自己當假的 `claude`（re-exec）：argv、環境（daemon 的變數不在裡面）、先來別的 frame、沒有回應、中途結束、超大輸出、`account` 不出現在 `Answer` 與錯誤；另有一個真的行程案例：假 CLI 生一個拿著 stdout 的後代，驗總時限內返回。只對測試自己起的群組送訊號。
 
 **T3　不算成 session** `internal/peers/registry.go`
-- 在 `IsProxyProcess` 旁加 `IsSlashQueryProcess(info)`：argv 要有 T2 那組固定參數，一項不少。是的話 `continue`，不進 `entries` 也不進 `Diagnosis`。macOS 讀參數時會丟掉空字串，所以兩邊都先去掉空字串，再比對結尾整組相同。真的 CLI 不會改寫自己的參數（已量）。參數的組成放在兩邊都能 import 的地方，不寫兩份。
+- 在 `IsProxyProcess` 旁加 `IsSlashQueryProcess(info)`：argv 要有 T2 那組固定參數，一項不少。是的話 `continue`，不進 `entries` 也不進 `Diagnosis`。macOS 讀參數時會丟掉空字串，所以兩邊都先去掉空字串，再比對結尾整組相同，而且前面不能有別的選項（`--resume <id>` 就是真的對話）。真的 CLI 不會改寫自己的參數（已量）。參數的組成放在兩邊都能 import 的地方，不寫兩份。
 - 測試：用那組參數的看不到；整組都對上才略過；反例各一：一般的 `claude -p`、真的 worker 的參數、那組參數少一項，都照常看得到；行程已結束而檔案還在的算 dead。
 - `live.Info` 是 nil 時認不出來：正式路徑只有資源取樣（`origin_resolver.go` 的 `processRoots`）沒有，它刻意不讀參數。不改，列為已知限制。
 

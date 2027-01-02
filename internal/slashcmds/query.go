@@ -1,13 +1,14 @@
 package slashcmds
 
 import (
-	"bytes"
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"io"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,7 +20,7 @@ const SourcesUser = "user,project,local"
 
 const (
 	queryTimeout = 10 * time.Second
-	// exitGrace is how long the CLI gets to leave once stdin is closed, and how long a pipe held by its descendants is waited on.
+	// exitGrace is how long the CLI gets to leave once stdin is closed, and how long Wait waits on a stderr still held open.
 	exitGrace = 2 * time.Second
 	maxOutput = 4 << 20
 	requestID = "pdx-slash-commands"
@@ -59,64 +60,55 @@ func Query(ctx context.Context, o Options) (Answer, error) {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
-	cmd := execstat.CommandContext(ctx, "slashcmds.query", o.Bin, Args(o.Sources)...)
+	cmd := execstat.Command("slashcmds.query", o.Bin, Args(o.Sources)...)
 	cmd.Dir = o.Cwd
 	cmd.Env = append([]string{}, o.Env...)
-	// Its own group, so that ending it ends what it started. Cancel is only called before Wait returns: never a reaped group.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		if err := killGroup(cmd.Process.Pid); !errors.Is(err, syscall.ESRCH) {
-			return err
-		}
-		return os.ErrProcessDone
-	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // ending it ends what it started
 	cmd.WaitDelay = exitGrace
-	out := &responseReader{settled: make(chan struct{})}
 	var errBytes byteCount
-	cmd.Stdout, cmd.Stderr = out, &errBytes
+	cmd.Stderr = &errBytes
 	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return Answer{}, fmt.Errorf("slash command query: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return Answer{}, fmt.Errorf("slash command query: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
 		return Answer{}, fmt.Errorf("slash command query: start: %w", err)
 	}
+	var answer Answer
+	settled, drained := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(drained)
+		answer, err = readAnswer(stdout)
+		close(settled)
+		_, _ = io.Copy(io.Discard, stdout) // the CLI must never be stuck writing
+	}()
 	// A failed write shows up as the missing response.
 	_, _ = fmt.Fprintf(stdin, `{"type":"control_request","request_id":%q,"request":{"subtype":"initialize"}}`+"\n", requestID)
-
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	var waitErr error
 	select {
-	case <-out.settled:
-		if out.err != nil {
-			cancel()
-			<-done
-			break
-		}
+	case <-settled:
 		_ = stdin.Close()
-		select {
-		case <-done:
+		select { // time to leave by itself: it removes its registry file then
+		case <-drained:
 		case <-time.After(exitGrace):
-			cancel()
-			<-done
+		case <-ctx.Done():
 		}
-	case waitErr = <-done:
+	case <-ctx.Done():
 	}
-
-	// Wait has returned, so the readers are finished and their fields are safe to read.
-	select {
-	case <-out.settled:
-		if out.err == nil {
-			return out.answer, nil
+	// Always, and before Wait: until it is reaped the CLI's number belongs to no other group. An empty group is no error.
+	_ = killGroup(cmd.Process.Pid)
+	_ = cmd.Wait() // closes stdout, which ends the reader
+	<-drained
+	if err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
 		}
-		err = out.err
-	default:
-		if err = ctx.Err(); err == nil {
-			err = fmt.Errorf("ended without a response (%v)", waitErr)
-		}
+		return Answer{}, fmt.Errorf("slash command query: %w; stderr %d bytes", err, errBytes)
 	}
-	return Answer{}, fmt.Errorf("slash command query: %w; stderr %d bytes", err, errBytes)
+	return answer, nil
 }
 
 type byteCount int
@@ -126,45 +118,26 @@ func (c *byteCount) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// responseReader takes the CLI's stdout line by line until the response to requestID, then drops the rest so the CLI is
-// never stuck writing. settled is closed once answer or err is set.
-type responseReader struct {
-	settled chan struct{}
-	answer  Answer
-	err     error
-
-	buf   []byte
-	total int
-	done  bool
-}
-
-func (r *responseReader) Write(p []byte) (int, error) {
-	if r.done {
-		return len(p), nil
-	}
-	if r.total += len(p); r.total > maxOutput {
-		r.settle(Answer{}, errors.New("too much output"))
-		return len(p), nil
-	}
-	r.buf = append(r.buf, p...)
-	for !r.done {
-		line, rest, found := bytes.Cut(r.buf, []byte("\n"))
-		if !found {
-			break
+// readAnswer reads frames up to the response to requestID, maxOutput bytes at most.
+func readAnswer(stdout io.Reader) (Answer, error) {
+	limited := &io.LimitedReader{R: stdout, N: maxOutput}
+	lines := bufio.NewReader(limited)
+	for {
+		line, err := lines.ReadBytes('\n')
+		if a, found, aerr := parseFrame(line); found {
+			return a, aerr
 		}
-		r.buf = rest
-		r.line(line)
+		if err != nil {
+			if limited.N <= 0 {
+				return Answer{}, errors.New("too much output")
+			}
+			return Answer{}, errors.New("ended without a response")
+		}
 	}
-	return len(p), nil
 }
 
-func (r *responseReader) settle(a Answer, err error) {
-	r.answer, r.err, r.done, r.buf = a, err, true, nil
-	close(r.settled)
-}
-
-// line ignores every frame but the response to our request.
-func (r *responseReader) line(line []byte) {
+// parseFrame: found is false for every frame but the response to our request.
+func parseFrame(line []byte) (a Answer, found bool, err error) {
 	var frame struct {
 		Type     string
 		Response struct {
@@ -174,11 +147,10 @@ func (r *responseReader) line(line []byte) {
 		}
 	}
 	if json.Unmarshal(line, &frame) != nil || frame.Type != "control_response" || frame.Response.RequestID != requestID {
-		return
+		return Answer{}, false, nil
 	}
 	if frame.Response.Subtype != "success" {
-		r.settle(Answer{}, errors.New("the CLI refused the request"))
-		return
+		return Answer{}, true, errors.New("the CLI refused the request")
 	}
 	var body struct {
 		Commands []struct {
@@ -194,10 +166,8 @@ func (r *responseReader) line(line []byte) {
 	}
 	// a decoding error can quote the response, so it is not passed on
 	if json.Unmarshal(frame.Response.Response, &body) != nil {
-		r.settle(Answer{}, errors.New("unreadable response"))
-		return
+		return Answer{}, true, errors.New("unreadable response")
 	}
-	var a Answer
 	for _, c := range body.Commands {
 		a.Commands = append(a.Commands, Command{Name: c.Name, Aliases: c.Aliases, Hint: c.ArgumentHint, Description: c.Description, Builtin: c.Builtin})
 	}
@@ -205,17 +175,19 @@ func (r *responseReader) line(line []byte) {
 		a.Models = append(a.Models, Model{Value: m.Value, Name: m.DisplayName, Efforts: m.SupportedEffortLevels,
 			Overflow: m.Overflow != nil && m.Overflow != false})
 	}
-	r.settle(a, nil)
+	return a, true, nil
 }
 
 // IsQueryArgv reports a command line that ends in exactly the fixed arguments of a query. Empty words are dropped from
 // both sides first: darwin's process reader loses them (it splits the joined line on white space, which also splits an
-// executable path with spaces, hence only the end is compared).
+// executable path with spaces, hence the end is compared). No option may come before them: `--resume <id>` makes it a session.
 func IsQueryArgv(argv []string) bool {
 	got := nonEmpty(argv)
 	return slices.ContainsFunc([]string{SourcesUser, ""}, func(sources string) bool {
 		want := nonEmpty(Args(sources))
-		return len(got) >= len(want) && slices.Equal(got[len(got)-len(want):], want)
+		n := len(got) - len(want)
+		return n >= 0 && slices.Equal(got[n:], want) &&
+			!slices.ContainsFunc(got[:n], func(w string) bool { return strings.HasPrefix(w, "-") })
 	})
 }
 
