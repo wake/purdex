@@ -98,8 +98,13 @@ func (m *Module) readRemoteHost(ctx context.Context, hostID string) {
 			if row.Title != "" {
 				rr.titles[a.SessionID] = cleanRemoteText(row.Title)
 			}
-			if row.RowKind == "session" { // an entry row's name is the one its agent started under
-				rr.tmux[a.SessionID] = cleanRemoteText(row.TmuxName)
+			// An entry row's name is the one its agent started under, and an ambiguous row may be another session. The App matches
+			// tabs by the name, so one that needs cleaning is not taken rather than altered, and two names are none.
+			if n := row.TmuxName; row.RowKind == "session" && row.Reason != "ambiguous" && n == cleanRemoteText(n) {
+				if had, ok := rr.tmux[a.SessionID]; ok && had != n {
+					n = ""
+				}
+				rr.tmux[a.SessionID] = n
 			}
 			if a.Context == nil {
 				continue

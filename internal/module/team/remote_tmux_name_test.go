@@ -3,6 +3,7 @@ package teammod
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	ipeers "github.com/wake/purdex/internal/peers"
@@ -65,7 +66,9 @@ func TestRemoteMember_CarriesTheNameItsHostGivesNow(t *testing.T) {
 func TestRemoteMember_TheStoredNameStandsWhenItsHostGivesNone(t *testing.T) {
 	for name, rows := range map[string][]ipeers.PeerRecord{
 		"an empty name":               {tmuxRecord("sid-abc12", "session", "")},
-		"only control characters":     {tmuxRecord("sid-abc12", "session", "\x1b\n")},
+		"a control character":         {tmuxRecord("sid-abc12", "session", "cut\x1b")},
+		"longer than we take":         {tmuxRecord("sid-abc12", "session", strings.Repeat("x", 300))},
+		"two sessions claim it":       {tmuxRecord("sid-abc12", "session", "one"), tmuxRecord("sid-abc12", "session", "two"), tmuxRecord("sid-abc12", "session", "one")},
 		"an entry row (frozen name)":  {tmuxRecord("sid-abc12", "entry", "frozen-name")},
 		"another session is listed":   {tmuxRecord("sid-other", "session", "another-session")},
 		"no session is listed at all": {},
@@ -78,6 +81,20 @@ func TestRemoteMember_TheStoredNameStandsWhenItsHostGivesNone(t *testing.T) {
 			f.wantRemoteName("after", "stored-name")
 		})
 	}
+}
+
+// A host can list a second tmux session for the conversation and say itself that it is ambiguous (internal/peers
+// TestBuild_TwoSessionsSameOwnerSessionID_EntryConsumedOnce): that row names nothing, wherever it stands.
+func TestRemoteMember_AnAmbiguousRowDoesNotNameIt(t *testing.T) {
+	f, answer, _ := namedRemote(t)
+	sure, unsure := tmuxRecord("sid-abc12", "session", "renamed"), tmuxRecord("sid-abc12", "session", "other")
+	unsure.Reason = "ambiguous"
+	*answer = []ipeers.PeerRecord{sure, unsure}
+	f.wantRemoteName("ambiguous row last", "renamed")
+	*answer = []ipeers.PeerRecord{unsure, sure}
+	f.wantRemoteName("ambiguous row first", "renamed")
+	*answer = []ipeers.PeerRecord{unsure}
+	f.wantRemoteName("ambiguous row alone", "stored-name")
 }
 
 // A seat given back shows the stored name, also while its session lives on and its host lists it.
