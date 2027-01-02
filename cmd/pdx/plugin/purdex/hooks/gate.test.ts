@@ -425,6 +425,50 @@ test('a queued rewrite gets no --env: the caller\'s values do not reach the queu
   expect(r.ran[0].command).toBe("export B=2 && A=1 'pdx' test go-pkg ./x")
 })
 
+// What the call assigns does not reach a queued job, and the run may still pass (a golden file not written, a test skipped): the note says
+// which names, and never a value (#4688).
+const QUEUED_NOTE = '排隊的工作拿不到'
+const noteOf = (out: any) => (out.context ?? []).filter((n: string) => n.includes(QUEUED_NOTE))
+test('a queued rewrite says which of the names set in the call do not reach it, and no value', async ($, on) => {
+  const r = rig(on, entryAnswer({ 'go test ./x': { ...GO_PKG, queued: true } }), () => BASH_OK, ENTRY_ON)
+  const out = await bash($, 'export B_TOKEN=fake-do-not-leak && A=fake-too go test ./x')
+  expect(r.ran[0].command).toBe("export B_TOKEN=fake-do-not-leak && A=fake-too 'pdx' test go-pkg ./x") // still queued, as before
+  const [note, ...more] = noteOf(out)
+  expect(more).toEqual([])
+  expect(note).toContain('B_TOKEN、A')
+  expect(note).toContain('B_TOKEN=… A=… pdx test --adhoc --env B_TOKEN --env A -- <指令>')
+  expect(note).toContain('heavy')
+  expect(note).not.toContain('fake')
+})
+
+const QUEUED_LINT = { action: 'rewrite', task: 'lint', queued: true }
+const NO_QUEUED_NOTE: [string, string][] = [
+  ['nothing is assigned', 'make lint'],
+  ['the run is here and gets the values', 'A=1 go test ./x'],
+  ['the assignment is to another command, which runs here', 'make lint && A=1 go test ./x'],
+]
+for (const [name, typed] of NO_QUEUED_NOTE) {
+  test(`no note about names that do not reach the queue: ${name}`, async ($, on) => {
+    rig(on, entryAnswer({ 'go test ./x': GO_PKG, 'make lint': QUEUED_LINT }), () => BASH_OK, ENTRY_ON)
+    expect(noteOf(await bash($, typed))).toEqual([])
+  })
+}
+
+test('two queued commands: one note, each name once', async ($, on) => {
+  rig(on, entryAnswer({ 'go test ./x': { ...GO_PKG, queued: true }, 'make lint': QUEUED_LINT }), () => BASH_OK, ENTRY_ON)
+  const notes = noteOf(await bash($, 'A=1 make lint && B=2 A=3 go test ./x'))
+  expect(notes.length).toBe(1)
+  expect(notes[0]).toContain('：A、B。')
+})
+
+test('a rewrite that is not made says nothing about the queue', async ($, on) => {
+  const r = rig(on, entryAnswer({ 'go test ./x': { ...GO_PKG, queued: true } }), () => BASH_OK, ENTRY_ON)
+  r.verdict = (c) => (c.includes('pdx') ? 'ask' : 'allow')
+  const out = await bash($, 'A=1 go test ./x')
+  expect(r.ran[0].command).toBe('A=1 go test ./x')
+  expect(noteOf(out)).toEqual([])
+})
+
 // A cd carries to the commands after it only along `&&`: after `;`, `||`, a pipe or a newline the command runs wherever the shell
 // is when the cd did not happen, and the hook cannot tell which.
 const CD_UNSURE: [string, number][] = [
