@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	nexconfig "lab.protype.tw/wake/nexen/config"
 	"lab.protype.tw/wake/nexen/store"
 
 	"github.com/wake/purdex/internal/peers/execpeers"
@@ -85,6 +86,13 @@ func execPeerRow(e store.Execution) (execpeers.Row, bool) {
 		Title:       e.TitleText,
 		PID:         pid,
 	}, true
+}
+
+// MailboxNative is whether the engine was assembled with [nex.peer].delivery
+// "native". An unset one is Nexen's default, the prompt.
+func (p *execPeers) MailboxNative() bool {
+	cfg := p.m.opts.Config
+	return cfg != nil && cfg.Peer.Delivery == nexconfig.PeerDeliveryNative
 }
 
 // MailboxEnabled is [nex.peer].enabled as the engine was assembled with it.

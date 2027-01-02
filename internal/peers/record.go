@@ -13,6 +13,9 @@ const RowKindExecution = "execution"
 // The reasons an execution row is not deliverable.
 const (
 	ReasonMailboxDisabled = "mailbox_disabled"
+	// ReasonMailboxNotNative: the engine would wrap the message in the worker's
+	// prompt, which a peer message must never be.
+	ReasonMailboxNotNative = "mailbox_not_native"
 	// ReasonMailboxLocalOnly: an execution takes peer messages from its own
 	// host only, whatever the row says to that host.
 	ReasonMailboxLocalOnly = "mailbox_local_only"
@@ -114,7 +117,7 @@ type PeerRecord struct {
 	Cwd         string     `json:"cwd,omitempty"`
 	Agent       *AgentInfo `json:"agent"` // always present, null when none
 	Deliverable bool       `json:"deliverable"`
-	Reason      string     `json:"reason"` // always present: "" | no_agent | not_cc | inbox_dead | proxy | ambiguous | mailbox_disabled | mailbox_local_only
+	Reason      string     `json:"reason"` // always present: "" | no_agent | not_cc | inbox_dead | proxy | ambiguous | mailbox_disabled | mailbox_not_native | mailbox_local_only
 }
 
 // WireAddress renders r's from.address: the bare Ref, or "" when the row has
@@ -179,9 +182,11 @@ type BuildInput struct {
 	VirtualNames map[string]string
 	// Executions are the live executions the nex module lists (peer mailbox
 	// spec §4.1), each becoming an execution row; MailboxEnabled is whether
-	// that engine accepts peer messages.
+	// that engine accepts peer messages, MailboxNative whether it delivers them
+	// over Claude Code's own inbox.
 	Executions     []execpeers.Row
 	MailboxEnabled bool
+	MailboxNative  bool
 }
 
 // Build joins sessions, owners and registry entries into PeerRecords. It is
@@ -302,7 +307,7 @@ func executionRecord(in BuildInput, x execpeers.Row) PeerRecord {
 		ExecutionID: x.ExecutionID, ExecState: x.State, Cwd: x.Cwd,
 		Agent: &AgentInfo{Type: "cc", SessionID: x.SessionID, PID: x.PID},
 	}
-	rec.Deliverable, rec.Reason = executionDeliverable(in.MailboxEnabled)
+	rec.Deliverable, rec.Reason = executionDeliverable(in.MailboxEnabled, in.MailboxNative)
 	applyIdentity(&rec, in.Alias, in.Titles[x.SessionID], RefID(x.SessionID), in.VirtualNames[x.SessionID])
 	if rec.Title == "" {
 		rec.Title = x.Title
@@ -311,10 +316,14 @@ func executionRecord(in BuildInput, x execpeers.Row) PeerRecord {
 }
 
 // executionDeliverable is the one place an execution row's deliverability is
-// decided. Spec §4.1: deliverable exactly when the engine's mailbox is on.
-func executionDeliverable(mailboxEnabled bool) (bool, string) {
+// decided. Spec §4.1: deliverable exactly when the engine's mailbox is on
+// and native.
+func executionDeliverable(mailboxEnabled, mailboxNative bool) (bool, string) {
 	if !mailboxEnabled {
 		return false, ReasonMailboxDisabled
+	}
+	if !mailboxNative {
+		return false, ReasonMailboxNotNative
 	}
 	return true, ""
 }

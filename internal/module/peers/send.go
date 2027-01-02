@@ -522,6 +522,9 @@ func (m *Module) handleSend(w http.ResponseWriter, r *http.Request) {
 		if reason == "" {
 			reason = "not a deliverable Claude Code session"
 		}
+		if reason == ipeers.ReasonMailboxNotNative {
+			reason += ": " + notNativeHint
+		}
 		refuseUnaudited(http.StatusConflict, ipeers.ErrNotDeliverable, reason)
 		return
 	}

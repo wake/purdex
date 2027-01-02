@@ -304,6 +304,21 @@ func TestSendExecution_StopEndsTheWait(t *testing.T) {
 
 // A worker that addresses itself: one session has one row, so the sender and
 // the target are the same one.
+// A message is never wrapped in a worker's prompt: while the engine would do
+// that, the sender is refused and told why, and nothing reaches the mailbox.
+func TestSendExecution_RefusedUnlessNative(t *testing.T) {
+	s, f, req := execSendEnv(t, nil)
+	f.prompt = true
+	rr := s.send(adminCtx(), req)
+	got := decodeAPIError(t, rr)
+	if rr.Code != http.StatusConflict || got.Error != ipeers.ErrNotDeliverable || got.Detail != ipeers.ReasonMailboxNotNative+": "+notNativeHint {
+		t.Errorf("send = %d %+v, want 409 not_deliverable with the reason and the hint", rr.Code, got)
+	}
+	if sent := f.sends(); len(sent) != 0 {
+		t.Errorf("the mailbox was handed %d messages", len(sent))
+	}
+}
+
 func TestSendExecution_SelfTarget(t *testing.T) {
 	s := newSendEnv(t, envOpts{})
 	f := &fakeExecPeers{mailbox: true, rows: []execpeers.Row{{ExecutionID: "E1", SessionID: targetSessionID, Cwd: "/w", State: "running", PID: targetPID}}}

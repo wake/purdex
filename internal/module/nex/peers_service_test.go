@@ -230,6 +230,31 @@ func TestInitRegistersExecPeers(t *testing.T) {
 	}
 }
 
+// MailboxNative is the assembled [nex.peer].delivery: only "native" is, and an
+// unset one is Nexen's default, which wraps the message in a prompt.
+func TestExecPeersMailboxNative(t *testing.T) {
+	for delivery, want := range map[string]bool{"native": true, "prompt": false, "": false} {
+		t.Run("delivery "+delivery, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("PATH", launchdPath)
+			cfg := baseConfig(t)
+			cfg.Nex.Peer.Delivery = delivery
+			c := newTestCore(&cfg)
+			m := New()
+			m.logf = discardLogf
+			m.assemble = newFakeAssemble(&fakeAssembleRecord{}, noopEngine(), nil)
+			require.NoError(t, m.Init(c))
+			ep := &execPeers{m: m}
+			assert.Equal(t, want, ep.MailboxNative())
+
+			// A saved change reaches the engine only at the next start.
+			c.Cfg.Nex.Peer.Delivery = map[bool]string{true: "prompt", false: "native"}[want]
+			assert.Equal(t, want, ep.MailboxNative(), "followed a config the engine was not assembled with")
+		})
+	}
+	assert.False(t, (&execPeers{m: New()}).MailboxNative(), "no engine")
+}
+
 // An engine that never assembled lists nothing, so nothing is published:
 // the peers module then has no execution rows and is otherwise unchanged,
 // instead of reporting a listing failure on every request.
