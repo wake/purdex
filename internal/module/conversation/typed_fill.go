@@ -21,6 +21,7 @@ type typedCtx struct {
 	owner    agentOwner
 	expect   string    // reset: the composer text the fill may replace
 	reset    bool      // the fill runs on though the App hangs up
+	slash    bool      // a slash command: the Enter goes out only while the light is idle
 	filledAt time.Time // when the mod's accepted fill landed
 }
 
@@ -81,7 +82,7 @@ func fillFresh(res promptq.Result, now time.Time) bool {
 }
 
 // enter: the fill is in the composer. C1: only a fresh result, a composer that still reads exactly our text and a light
-// that is still not waiting get an Enter; the `entering` mark is written before the keys go out (the at-most-once line).
+// that is still not waiting (a slash command: still idle) get an Enter; the `entering` mark is written before the keys go out (the at-most-once line).
 func (m *Module) enter(w http.ResponseWriter, c *typedCtx, res promptq.Result, tune typedTuning) {
 	td := c.td
 	if !fillFresh(res, tune.now()) {
@@ -106,6 +107,10 @@ func (m *Module) enter(w http.ResponseWriter, c *typedCtx, res promptq.Result, t
 	}
 	if st == "waiting" {
 		m.cleanAndRefuse(w, c, "waiting")
+		return
+	}
+	if c.slash && st != "idle" {
+		m.cleanAndRefuse(w, c, "command_needs_idle")
 		return
 	}
 	if !fillFresh(res, tune.now()) { // the read took its share

@@ -45,7 +45,7 @@ func TestTypedStages_RefusalAfterReceivedIsFailedWithTheReason(t *testing.T) {
 
 func TestTypedStages_RefusalsBeforeReceivedLeaveNoRow(t *testing.T) {
 	te := newTEnv(t)
-	errOf(t, te.submit("v1", "/compact"), 400, "needs_terminal")
+	errOf(t, te.submit("v1", "/nope"), 400, "needs_terminal")
 	errOf(t, te.post("/api/sessions/"+tCode+"/submit", body("v4", "x", "99:99")), 409, "generation")
 	te.mod.td.owners = tResolver{}
 	errOf(t, te.submit("v5", "x"), 409, "not_claude")
