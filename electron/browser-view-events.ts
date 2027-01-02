@@ -1,7 +1,7 @@
 // What a pane's page did: failed, committed, or moved within itself: kept on the entry, then pushed. Or took the keyboard: only told.
 import { pageFocused } from './browser-focus'
 import { hostError, isHttpsLoopback, type HostSessions } from './browser-view-load'
-import type { ViewEntry } from './browser-view-manager'
+import type { ViewEntry } from './browser-view-entry'
 
 /** Returns what takes the listeners off again. */
 export function watchPage(entry: ViewEntry, hosts: HostSessions, pushState: () => void): () => void {
