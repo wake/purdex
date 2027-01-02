@@ -74,6 +74,15 @@ func isSelfNotice(ctx context.Context) bool {
 	return v
 }
 
+// inProcessKey marks a context as a send made by the daemon itself, through either in-process sender: what its modules send are notices
+// of their own, in a session's voice, never a message an agent wrote. Like selfNoticeKey, no HTTP request can carry it.
+type inProcessKey struct{}
+
+func isInProcess(ctx context.Context) bool {
+	v, _ := ctx.Value(inProcessKey{}).(bool)
+	return v
+}
+
 // systemNoticeName is the from-name of a self-notice frame, which carries NO reply address (the frame's from and the wrapper's from are
 // empty): it says who spoke and offers nothing to answer.
 const systemNoticeName = "pdx daemon"
@@ -124,6 +133,7 @@ func (s moduleSender) send(ctx context.Context, req ipeers.SendRequest) (ipeers.
 	if err != nil {
 		return ipeers.SendResponse{}, fmt.Errorf("encode send request: %w", err)
 	}
+	ctx = context.WithValue(ctx, inProcessKey{}, true)
 	ctx = middleware.WithPrincipal(ctx, middleware.Principal{Kind: middleware.PrincipalAdmin})
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "/api/peers/send", bytes.NewReader(raw))
 	if err != nil {

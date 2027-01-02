@@ -213,3 +213,21 @@ func TestMetaTableUnaffectedByPeerMessagesMigration(t *testing.T) {
 	require.NotNil(t, meta)
 	assert.Equal(t, "terminal", meta.Mode)
 }
+
+func TestPeerMessagesSetNativeMsgID(t *testing.T) {
+	ms, err := OpenMeta(":memory:")
+	require.NoError(t, err)
+	defer ms.Close()
+	pm := ms.PeerMessages()
+	a, err := pm.Insert(PeerMessage{MsgID: "m1", Direction: DirOut, Result: "delivered"})
+	require.NoError(t, err)
+	_, err = pm.Insert(PeerMessage{MsgID: "m2", Direction: DirOut})
+	require.NoError(t, err)
+
+	require.NoError(t, pm.SetNativeMsgID(a, "turn-1"))
+	rows, err := pm.Tail(2)
+	require.NoError(t, err)
+	assert.Equal(t, "turn-1", rows[0].NativeMsgID)
+	assert.Equal(t, "delivered", rows[0].Result)
+	assert.Empty(t, rows[1].NativeMsgID)
+}

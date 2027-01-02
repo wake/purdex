@@ -63,6 +63,7 @@ type writeFrameFunc func(ctx context.Context, sock string, line []byte, timeout 
 type AuditStore interface {
 	Insert(store.PeerMessage) (int64, error)
 	SetResult(id int64, effectiveMode, result, errText string) error
+	SetNativeMsgID(id int64, nativeMsgID string) error
 	Tail(n int) ([]store.PeerMessage, error)
 }
 
@@ -208,6 +209,7 @@ type Module struct {
 	hostLimit        *hostLimiter   // per authenticated host, ipeers.HostRateLimit; before decode/dedup/audit/inventory
 	writeFrame       writeFrameFunc // default ccuds.WriteFrame
 	sockWriteTimeout time.Duration  // default ipeers.SocketWriteTimeout
+	mailboxWait      time.Duration  // default ipeers.MailboxWait
 	newMsgID         func() string  // default uuid v4 (crypto/rand); the reply path mints ids with it
 
 	// Outbound delivery (send.go; the reply path reuses both).
@@ -321,6 +323,7 @@ func New(audit AuditStore, titles TitleStore) *Module {
 		titles:               titles,
 		writeFrame:           ccuds.WriteFrame,
 		sockWriteTimeout:     ipeers.SocketWriteTimeout,
+		mailboxWait:          ipeers.MailboxWait,
 		newMsgID:             uuid.NewString,
 		post:                 postDeliver,
 		stopCtx:              stopCtx,
@@ -950,12 +953,8 @@ func (m *Module) localNames(ctx context.Context) *ipeers.NamesInfo {
 // than not-found. The read runs on its own goroutine, as snapshotWithin's
 // does, so a page that does not honour ctx cannot hold the inventory.
 func (m *Module) executions(ctx context.Context) (rows []execpeers.Row, mailbox, unavailable bool) {
-	if m.core == nil || m.core.Registry == nil {
-		return nil, false, false
-	}
-	svc, _ := m.core.Registry.Get(execpeers.RegistryKey)
-	ep, ok := svc.(execpeers.ExecPeers)
-	if !ok {
+	ep := m.execPeers()
+	if ep == nil {
 		return nil, false, false
 	}
 	type result struct {

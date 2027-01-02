@@ -176,3 +176,36 @@ func TestTask_AnEmptySendAnswerIsSaidOnStderr(t *testing.T) {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
 }
+
+// A message a worker's mailbox queued has arrived: the note says when it will be read and that it must not be sent again.
+func TestNoteUncertainSend_Queued(t *testing.T) {
+	sr := ipeers.SendResponse{MsgID: "11111111-2222-3333-4444-555555555555", Result: ipeers.ResultQueued}
+	for zh, parts := range map[bool][]string{
+		false: {"pdx x: ", sr.MsgID, "queued", "Do not send it again"},
+		true:  {"pdx x: ", sr.MsgID, "queued", "不要重送"},
+	} {
+		var stderr bytes.Buffer
+		noteUncertainSend(&stderr, "pdx x", sr, zh)
+		for _, part := range parts {
+			if !strings.Contains(stderr.String(), part) {
+				t.Errorf("zh=%v: stderr %q lacks %q", zh, stderr.String(), part)
+			}
+		}
+	}
+}
+
+// A refusal's detail is what tells the sending agent whether to send again: `pdx msg send` prints it whole.
+func TestMsgSend_AMailboxRefusalIsPrintedWhole(t *testing.T) {
+	const detail = "turn_failed_to_launch (no_inbox), turn T1: the message did not reach the worker; it is safe to send it again"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(ipeers.APIError{Error: ipeers.ErrMailboxError, Detail: detail})
+	}))
+	defer srv.Close()
+	var stdout, stderr bytes.Buffer
+	code := runMsgCmd([]string{"send", "mlab/_abc123", "hello", "--config", writeTestConfig(t, srv.URL, "sekret")},
+		fakeGetenv(map[string]string{"CLAUDE_CODE_MESSAGING_SOCKET": "/tmp/cc.sock"}), &stdout, &stderr)
+	if code == 0 || !strings.Contains(stderr.String(), "mailbox_error: "+detail) {
+		t.Errorf("code=%d stderr=%q", code, stderr.String())
+	}
+}

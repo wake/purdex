@@ -300,6 +300,10 @@ func (a *fakeAudit) SetResult(id int64, effectiveMode, result, errText string) e
 	return a.real.SetResult(id, effectiveMode, result, errText)
 }
 
+func (a *fakeAudit) SetNativeMsgID(id int64, nativeMsgID string) error {
+	return a.real.SetNativeMsgID(id, nativeMsgID)
+}
+
 func (a *fakeAudit) Tail(n int) ([]store.PeerMessage, error) { return a.real.Tail(n) }
 
 func doGetPeers(t *testing.T, m *Module, target string) *httptest.ResponseRecorder {
