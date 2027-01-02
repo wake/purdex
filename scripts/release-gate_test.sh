@@ -36,7 +36,8 @@ rc=$(eval "echo \${$var:-0}")
 [ "${FAKE_NOREPORT:-}" = "$task" ] && { echo "pdx test: no host that holds the labels can take $task right now, queued anyway: air26 (off)" >&2; echo "pdx test: wwd did not answer; do not resend" >&2; exit 3; }
 # a job that was cancelled while it was queued ran nowhere (#4724); and a report whose members are not what they should be
 [ "${FAKE_CANCELLED:-}" = "$task" ] && { printf '{"id":"job-%s","task":"%s","state":"cancelled","exit":null,"host":"","cache_hit":false,"duration_s":0}\n' "$task" "$task"; exit 130; }
-[ "${FAKE_ODD:-}" = "$task" ] && { printf '{"id":"","task":"%s","state":"failed","exit":"","host":"two words","duration_s":"soon"}\n' "$task"; exit 1; }
+[ "${FAKE_ODD:-}" = "$task" ] && { printf '{"id":"\\u0000","task":"%s","state":"failed","exit":"","host":"two * words","duration_s":"soon"}\n' "$task"; exit 1; }
+[ "${FAKE_BLANK:-}" = "$task" ] && { printf '{"id":"\\u0000","task":"%s","state":"succeeded","exit":0,"host":" ","cache_hit":false,"duration_s":1}\n' "$task"; exit 0; }
 cache=false; [ "${FAKE_CACHE:-}" = "$task" ] && cache=true
 state=succeeded; [ "$rc" != 0 ] && state=failed
 [ -n "${FAKE_MOVE_TO:-}" ] && [ "$task" = go-all ] && git checkout -q --detach "$FAKE_MOVE_TO"
@@ -101,14 +102,18 @@ has "$out" "no report" "the reason"
 has "$out" "do not resend" "what pdx said at the end, not the note before it"
 
 # 3b. a cancelled job, or a report with empty or odd members: its row reads FAIL and every other row is still printed (#4724)
-for bad in FAKE_CANCELLED FAKE_ODD; do
+for bad in FAKE_CANCELLED FAKE_ODD FAKE_BLANK; do
 	export "$bad=go-all"
 	run "$c1"
 	unset "$bad"
 	hasnt "$out" "unbound variable" "$bad"
 	[ "$rc" = 1 ] || fail "$bad: exit $rc, want 1: $out"
-	echo "$out" | grep "^go-all " | grep -q "FAIL" || fail "$bad: go-all must be FAIL: $out"
-	[ "$(echo "$out" | grep "^go-all " | wc -w | tr -d ' ')" = 7 ] || fail "$bad: the row of go-all must have all 7 columns: $out"
+	case "$bad" in
+	FAKE_CANCELLED) want="go-all FAIL - - job-go-all ran 0" ;;
+	FAKE_ODD) want="go-all FAIL - two_words _ ran -" ;;
+	FAKE_BLANK) want="go-all FAIL 0 _ _ ran report is not a success of go-all" ;;
+	esac
+	[ "$(echo "$out" | grep "^go-all " | tr -s ' ')" = "$want" ] || fail "$bad: want the row '$want': $out"
 	[ "$(echo "$out" | grep -c " pass ")" = "$((NALL - 1))" ] || fail "$bad: the other rows must be printed: $out"
 	has "$out" "$((NALL - 1)) passed (0 from cache), 1 failed" "$bad: the summary"
 done
