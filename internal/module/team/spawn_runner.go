@@ -28,6 +28,7 @@ type sessionCreator interface {
 type tmuxOps interface {
 	PaneIdentity(ctx context.Context, target, option string) (tmux.PaneIdentity, error)
 	ListSessions(ctx context.Context) ([]tmux.TmuxSession, error)
+	ListPanePlacements(ctx context.Context) (map[string]tmux.PanePlacement, error)
 	SendKeysIfInstanceTarget(sessionID, window, expectedInstance string, keys ...string) (bool, error)
 	tmux.ConditionalKills
 }

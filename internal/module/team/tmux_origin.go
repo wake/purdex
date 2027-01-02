@@ -1,7 +1,8 @@
 package teammod
 
-// What tmux says about the pane a registry entry runs in: the generation of the server and the code of the session. The roster and the
-// fresh list carry them (tmux_instance, code) so an App can tell a seat from a same-named session of a restarted tmux.
+// What tmux says about the pane a registry entry runs in: the generation of the server, the code of the session and its name now. The
+// roster and the fresh list carry them (tmux_instance, code, tmux_session) so an App can tell a seat from a same-named session of a
+// restarted tmux, and find it after a rename (the registry keeps the name the agent started under, #4704).
 
 import (
 	"context"
@@ -84,7 +85,7 @@ func (m *Module) sessionCodeOf(ctx context.Context, o team.Origin) string {
 	return code
 }
 
-// generationMemo reads the tmux generation once for a roster build: the server has one, so the first pane that answers settles it
+// generationMemo reads the tmux generation and the pane listing once each for a roster build (or a relay sweep): the server has one, so the first pane that answers settles it
 // (a pane that does not answer is tried again with the next session, at most maxGenerationMisses times). Each entry is then
 // checked against it on its own (startedUnderServer).
 type generationMemo struct {
@@ -92,6 +93,8 @@ type generationMemo struct {
 	ctx    context.Context // one budget for the build (originProbeTimeout)
 	val    string
 	misses int
+	listed bool
+	places map[string]tmux.PanePlacement // by pane id; nil when the listing failed
 }
 
 const maxGenerationMisses = 3
@@ -112,4 +115,49 @@ func (g *generationMemo) of(o team.Origin) string {
 		return ""
 	}
 	return g.val
+}
+
+// nameOf is the name the tmux session of o has now; "" when tmux cannot say (not in tmux, no answer, a pane linked into sessions the
+// listing cannot tell apart, an entry older than the server). The listing is read before the generation: if tmux restarts between the
+// two, an entry it listed started before the new server and is refused, so a reused pane id never names it.
+func (g *generationMemo) nameOf(o team.Origin) string {
+	pane := originPane(o.Tmux)
+	if pane == "" || g.m.tmux == nil {
+		return ""
+	}
+	if !g.listed {
+		g.listed = true
+		g.places, _ = g.m.tmux.ListPanePlacements(g.ctx)
+	}
+	name := g.places[pane].SessionName
+	if name == "" || g.of(o) == "" {
+		return ""
+	}
+	return name
+}
+
+// seat puts on a live seat what tmux says of it now; the registry's name stands when tmux cannot name it.
+func (g *generationMemo) seat(s *team.RosterSession, o team.Origin) {
+	if !s.Live {
+		return
+	}
+	if name := g.nameOf(o); name != "" {
+		s.TmuxSession = name
+	}
+	s.TmuxInstance = g.of(o)
+}
+
+// statusNameOf is the tmux session name the agent module holds a local member's status under: the one tmux gives now, else the
+// stored one. A registry that cannot be read is an error, not the stored name: the caller's verdict cannot be undone.
+func (g *generationMemo) statusNameOf(mr memberRow) (string, error) {
+	o, live, err := g.m.origins.ResolveOriginBySession(mr.SessionID)
+	if err != nil {
+		return "", err
+	}
+	if live {
+		if name := g.nameOf(o); name != "" {
+			return name, nil
+		}
+	}
+	return mr.TmuxSession, nil
 }

@@ -159,7 +159,7 @@ func TestSweep_ProgressThatLandsAfterTheSnapshotWins(t *testing.T) {
 		t.Fatal("seen")
 	}
 	getLogs := f.logs()
-	f.m.judgeRelayTimeout(stale, f.clock.Load())
+	f.m.judgeRelayTimeout(stale, f.clock.Load(), &generationMemo{m: f.m, ctx: t.Context()})
 	if f.op(op.ID).State != team.RelayRequested {
 		t.Fatalf("a stale judgement failed an op that was seen meanwhile: %+v", f.op(op.ID))
 	}
@@ -174,7 +174,7 @@ func TestSweep_ProgressThatLandsAfterTheSnapshotWins(t *testing.T) {
 	f2.clock.Add(2 * minute)
 	stale2 := f2.op(op2.ID)
 	f2.claim(op2.ID, "sid-m1")
-	f2.m.judgeRelayTimeout(stale2, f2.clock.Load())
+	f2.m.judgeRelayTimeout(stale2, f2.clock.Load(), &generationMemo{m: f2.m, ctx: t.Context()})
 	if f2.op(op2.ID).State != team.RelayClaimed {
 		t.Fatalf("a stale judgement failed a claimed op: %+v", f2.op(op2.ID))
 	}

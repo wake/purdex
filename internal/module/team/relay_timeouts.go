@@ -40,19 +40,22 @@ func (m *Module) sweepRelayTimeouts() {
 		return
 	}
 	m.pruneBusyMarks(ops)
+	ctx, cancel := context.WithTimeout(context.Background(), originProbeTimeout) // one budget for the names of every member of the sweep
+	defer cancel()
+	gen := &generationMemo{m: m, ctx: ctx}
 	for _, op := range ops {
 		if m.stopping() {
 			return
 		}
-		m.judgeRelayTimeout(op, now)
+		m.judgeRelayTimeout(op, now, gen)
 	}
 }
 
-func (m *Module) judgeRelayTimeout(op team.RelayOp, now int64) {
+func (m *Module) judgeRelayTimeout(op team.RelayOp, now int64, gen *generationMemo) {
 	claimMs, stallMs := int64(team.RelayClaimTimeoutS)*1000, int64(team.RelayStallTimeoutS)*1000
 	switch {
 	case op.Kind == team.RelayKindMember && op.State == team.RelayRequested:
-		m.judgeMemberRequested(op, now, claimMs, stallMs)
+		m.judgeMemberRequested(op, now, claimMs, stallMs, gen)
 	case op.State == team.RelayCleared:
 		if now < op.UpdatedAt+stallMs {
 			return
@@ -99,8 +102,8 @@ func (m *Module) judgeRelayTimeout(op team.RelayOp, now int64) {
 }
 
 // judgeMemberRequested is the rule for a member op in requested (see the list at the top of the file).
-func (m *Module) judgeMemberRequested(op team.RelayOp, now, claimMs, stallMs int64) {
-	mr, status, known, err := m.memberAgentStatus(op)
+func (m *Module) judgeMemberRequested(op team.RelayOp, now, claimMs, stallMs int64, gen *generationMemo) {
+	mr, status, known, err := m.memberAgentStatus(op, gen)
 	if err != nil {
 		m.logf("[team] relay timeout of op %s skipped: %v", op.ID, err) // one unreadable sweep is no verdict on a failure that cannot be undone
 		return
@@ -139,10 +142,10 @@ func (m *Module) judgeMemberRequested(op team.RelayOp, now, claimMs, stallMs int
 }
 
 // memberAgentStatus reads the member's agent status; known is false when there is no reading or the
-// session is no active member of a live team (then the old rule applies). A store error is returned, not folded into
+// session is no active member of a live team (then the old rule applies). A store or registry error is returned, not folded into
 // "unknown": the caller must not judge on it. The agent module drops the reading of a cleared session, so a `clear` is
 // "unknown" too.
-func (m *Module) memberAgentStatus(op team.RelayOp) (mr memberRow, status string, known bool, err error) {
+func (m *Module) memberAgentStatus(op team.RelayOp, gen *generationMemo) (mr memberRow, status string, known bool, err error) {
 	if m.status == nil {
 		return memberRow{}, "", false, nil
 	}
@@ -153,7 +156,11 @@ func (m *Module) memberAgentStatus(op team.RelayOp) (mr memberRow, status string
 	if !ok {
 		return memberRow{}, "", false, nil
 	}
-	status, known = m.status.AgentStatus(mr.TmuxSession)
+	name, err := gen.statusNameOf(mr)
+	if err != nil {
+		return memberRow{}, "", false, err
+	}
+	status, known = m.status.AgentStatus(name)
 	return mr, status, known, nil
 }
 
@@ -224,7 +231,15 @@ func (m *Module) busyNoticeOnce(op team.RelayOp, mr memberRow) {
 		if m.status == nil {
 			return
 		}
-		if status, known := m.status.AgentStatus(mr.TmuxSession); !known || (status != agentRunning && status != agentWaiting) {
+		ctx, cancel := context.WithTimeout(m.stopCtx, originProbeTimeout)
+		defer cancel()
+		name, err := (&generationMemo{m: m, ctx: ctx}).statusNameOf(mr)
+		if err != nil {
+			m.logf("[team] busy notice of op %s: %v", op.ID, err)
+			undo()
+			return
+		}
+		if status, known := m.status.AgentStatus(name); !known || (status != agentRunning && status != agentWaiting) {
 			return
 		}
 		address, _ := m.memberNoticeName(mr)
