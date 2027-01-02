@@ -4,7 +4,7 @@ import { useLocalProfilesStore } from '../stores/useLocalProfilesStore'
 import { useTabStore } from '../stores/useTabStore'
 import type { Tab } from '../types/tab'
 import { scanPaneTree } from './pane-tree'
-import { readMasterWorld } from './profile/master-world'
+import { readMasterWorld, recoverUnsettledWorld } from './profile/master-world'
 
 /** Every open tab: on screen, or parked in the master's / a slave's world (a profile switch parks the old world, and it can come back). */
 export function openTabs(): Tab[] {
@@ -23,11 +23,15 @@ export function openPaneIds(): Set<string> {
 /**
  * Can it be said which tabs are open? Not before tabs and profiles have hydrated. Nor while another window's switch arrives here
  * store by store, each in its own task: until the three agree, a world about to be shown may be neither on screen nor parked.
+ * A notice that never comes would leave it so: looking asks storage once (`recoverUnsettledWorld`).
  */
 export function openTabsSettled(): boolean {
   // An empty tab world is real after the last tab closed, but also what the store looks like before it has hydrated.
   if (Object.keys(useTabStore.getState().tabs).length === 0 && !useTabStore.persist.hasHydrated()) return false
-  return useLocalProfilesStore.persist.hasHydrated() && readMasterWorld().settled
+  if (!useLocalProfilesStore.persist.hasHydrated()) return false
+  const read = readMasterWorld()
+  recoverUnsettledWorld(read)
+  return read.settled
 }
 
 /**

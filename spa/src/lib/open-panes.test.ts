@@ -161,6 +161,18 @@ describe('before the profiles have been read from storage', () => {
   })
 })
 
+describe('another window\'s switch of which one notice never arrives', () => {
+  it('is read from storage, so a tab closed since is still let go', async () => {
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEYS.WORKSPACES)!)
+    useTabStore.setState({ worldEpoch: 7 })
+    useLocalProfilesStore.setState({ worldEpoch: 7 })
+    stored.state.worldEpoch = 7
+    localStorage.setItem(STORAGE_KEYS.WORKSPACES, JSON.stringify(stored))
+    useTabStore.getState().closeTab('m-term')
+    await vi.waitFor(() => expect(kept('m')).toEqual({ ...NONE, url: true }))
+  })
+})
+
 // A window in the background gets its notices late and one by one: the tabs or the profiles before the records.
 describe('a cleanup with records another window has written since', () => {
   const elsewhere = (key: string, paneKey: string, record: object) => {
@@ -168,15 +180,26 @@ describe('a cleanup with records another window has written since', () => {
     stored.state.byPane[paneKey] = record
     localStorage.setItem(key, JSON.stringify(stored))
   }
-  it.each([['a deleted profile', () => void deleteSlave(SLAVE)], ['a closed tab', () => useTabStore.getState().closeTab('m-web')]])('%s does not write the old ones back', async (_name, go) => {
-    elsewhere(STORAGE_KEYS.SESSION_VIEW, viewKey('m-term', 'p-m-term'), { view: 'chat', binding: 'b' })
-    useTabStore.setState((t) => ({ tabs: { ...t.tabs, 'm-term': { ...t.tabs['m-term'], layout: { type: 'split', id: 'x', direction: 'h', sizes: [50, 50], children: [t.tabs['m-term'].layout, { type: 'leaf', pane: { id: 'p-two', content: { kind: 'browser', url: 'https://a.test/' } } }] } } } }) as never)
+  it.each([
+    ['a deleted profile', 's', () => void deleteSlave(SLAVE)],
+    ['closed tabs', 'm', () => { for (const id of ['m-web', 'm-term']) useTabStore.getState().closeTab(id) }],
+  ])('%s takes its own records only, and writes no old one back', async (_name, gone, go) => {
+    const stays = gone === 'm' ? 's-term' : 'm-term'
+    elsewhere(STORAGE_KEYS.SESSION_VIEW, viewKey(stays, `p-${stays}`), { view: 'chat', binding: 'b' })
+    useTabStore.getState().addTab(browser('two'))
     elsewhere(STORAGE_KEYS.BROWSER_LAST_URL, 'p-two', { from: 'https://a.test/', url: 'https://a.test/new' })
+    // a pane opened there, whose tab has not arrived here yet
+    elsewhere(STORAGE_KEYS.SESSION_VIEW, viewKey('m-term', 'p-new'), { view: 'deck', binding: 'b' })
+    elsewhere(STORAGE_KEYS.BROWSER_LAST_URL, 'p-new', { from: 'https://a.test/', url: 'https://a.test/new' })
     go()
     await settle()
     const stored = (key: string) => JSON.parse(localStorage.getItem(key)!).state.byPane
     expect(stored(STORAGE_KEYS.BROWSER_LAST_URL)['p-two']?.url).toBe('https://a.test/new')
-    expect(stored(STORAGE_KEYS.SESSION_VIEW)[viewKey('m-term', 'p-m-term')].view).toBe('chat')
+    expect(stored(STORAGE_KEYS.BROWSER_LAST_URL)).toHaveProperty(['p-new'])
+    expect(stored(STORAGE_KEYS.BROWSER_LAST_URL)).not.toHaveProperty([`p-${gone}-web`])
+    expect(stored(STORAGE_KEYS.SESSION_VIEW)).toHaveProperty([viewKey('m-term', 'p-new')])
+    expect(stored(STORAGE_KEYS.SESSION_VIEW)).not.toHaveProperty([viewKey(`${gone}-term`, `p-${gone}-term`)])
+    expect(stored(STORAGE_KEYS.SESSION_VIEW)[viewKey(stays, `p-${stays}`)].view).toBe('chat')
   })
 })
 
