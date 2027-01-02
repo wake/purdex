@@ -19,6 +19,7 @@ import (
 func entryPoolRepo(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
+	gitInit(t, root)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".wwd"), 0o755))
 	src := "[entry]\nmode = \"rewrite\"\n" +
 		"[tasks.vitest-root]\nrun = \"pnpm vitest run\"\nargs = \"none\"\nlabels = [\"repo:aigora-v2\"]\n" +

@@ -131,13 +131,13 @@ func TestGateOnPool_ANeverReachedPeerHoldsNothing(t *testing.T) {
 func TestMatch_AQueuedRewriteCarriesTheTasksLabels(t *testing.T) {
 	root, err := filepath.Abs("../../..")
 	require.NoError(t, err)
-	got := Match(filepath.Join(root, "spa"), []string{"pnpm", "vitest", "run", "--maxWorkers=3"}) // spa-full, a release task: through the queue
+	got := matchPurdex(t, filepath.Join(root, "spa"), []string{"pnpm", "vitest", "run", "--maxWorkers=3"}) // spa-full, a release task: through the queue
 	require.Equal(t, ActionRewrite, got.Action)
 	require.Equal(t, "spa-full", got.Task)
 	assert.True(t, got.Queued)
 	assert.Equal(t, []string{"os:darwin", "tool:node24", "tool:pnpm10"}, got.Labels)
 
-	local := Match(root, []string{"go", "test", "./internal/wwd/entry/"}) // go-pkg: the local fast lane
+	local := matchPurdex(t, root, []string{"go", "test", "./internal/wwd/entry/"}) // go-pkg: the local fast lane
 	require.Equal(t, ActionRewrite, local.Action)
 	assert.False(t, local.Queued)
 	assert.Empty(t, local.Labels, "a local task is not judged against the pool")

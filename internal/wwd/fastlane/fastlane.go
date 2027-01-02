@@ -136,7 +136,7 @@ type Result struct {
 // Run runs the task in req.Root now. ErrNotLocal and ErrLocksBusy come back as the error with nothing run.
 func Run(ctx context.Context, req Request) (Result, error) {
 	task := req.Task
-	if !task.Local.Permits(len(req.Args)) {
+	if !task.Local.Permits(req.Args) {
 		return Result{}, ErrNotLocal
 	}
 	out := req.OutDir

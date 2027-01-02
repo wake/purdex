@@ -15,7 +15,7 @@ func TestMatch_ThePurdexE2ETaskNeedsItsSelection(t *testing.T) {
 	root, err := filepath.Abs("../../..")
 	require.NoError(t, err)
 
-	full := Match(root, []string{"go", "test", "-tags", "e2e", "-run", "TestE2E", "-count=1", "-timeout", "20m", "./cmd/wwd/"})
+	full := matchPurdex(t, root, []string{"go", "test", "-tags", "e2e", "-run", "TestE2E", "-count=1", "-timeout", "20m", "./cmd/wwd/"})
 	assert.Equal(t, ActionRewrite, full.Action)
 	assert.Equal(t, "e2e", full.Task)
 	assert.True(t, full.Queued, "a release task goes through the queue")
@@ -25,13 +25,13 @@ func TestMatch_ThePurdexE2ETaskNeedsItsSelection(t *testing.T) {
 		"the -run without the tag":  {"go", "test", "-run", "TestE2E", "-count=1", "./cmd/wwd/"},
 		"the tag and -timeout only": {"go", "test", "-tags", "e2e", "-timeout", "20m", "./cmd/wwd/"},
 	} {
-		r := Match(root, cmd)
+		r := matchPurdex(t, root, cmd)
 		assert.NotEqual(t, "e2e", r.Task, name+": leaving the selection out is another command, not the e2e task")
 		assert.NotEqual(t, ActionRewrite, r.Action, name)
 	}
 
 	// the daily single-package command is still the development task
-	r := Match(root, []string{"go", "test", "./cmd/wwd/"})
+	r := matchPurdex(t, root, []string{"go", "test", "./cmd/wwd/"})
 	assert.Equal(t, ActionRewrite, r.Action)
 	assert.Equal(t, "go-pkg", r.Task)
 	assert.False(t, r.Queued)

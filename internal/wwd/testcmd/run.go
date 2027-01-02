@@ -150,7 +150,7 @@ func fastLane(ctx context.Context, o Options, sub wire.Submitter) (code int, too
 		return failPrepare(o, err), true
 	}
 	task := m.Tasks[o.Args.Task]
-	if task == nil || !task.Local.Permits(len(o.Args.TaskArgs)) {
+	if task == nil || !task.Local.Permits(o.Args.TaskArgs) {
 		return 0, false // not a local task: the queue path says what is wrong with an unknown one
 	}
 	if o.Args.Detach {

@@ -226,8 +226,9 @@ func TestNotLocalTasksAndTooManyArgsRunNothing(t *testing.T) {
 	g := &fakeGate{}
 	rec := newRec()
 	for name, req := range map[string]Request{
-		"local=false":    {Task: task(t, "remote-only")},
-		"over the count": {Task: task(t, "go-pkg"), Args: []string{"./a", "./b", "./c"}},
+		"local=false":            {Task: task(t, "remote-only")},
+		"over the count":         {Task: task(t, "go-pkg"), Args: []string{"./a", "./b", "./c"}},
+		"a pattern that expands": {Task: task(t, "go-pkg"), Args: []string{"./a/..."}},
 	} {
 		req.Root, req.Gate, req.Recorder = tree(t), g, rec
 		if _, err := Run(context.Background(), req); !errors.Is(err, ErrNotLocal) {
