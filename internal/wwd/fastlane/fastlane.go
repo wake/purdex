@@ -14,10 +14,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/wake/purdex/internal/redact"
 	"github.com/wake/purdex/internal/wwd/manifest"
 	"github.com/wake/purdex/internal/wwd/run"
 	"github.com/wake/purdex/internal/wwd/submit"
@@ -96,7 +98,11 @@ type Request struct {
 	Gate     Gater
 	// Recorder may be nil: the run is then not recorded and holds no lock.
 	Recorder Recorder
-	Env      []string // the caller's environment; the command keeps it (warm caches are the point of the lane)
+	// Env is the caller's environment; the command keeps it (warm caches are the point of the lane), apart from what looks like
+	// a secret and the task's env list does not name.
+	Env []string
+	// AllowEnv names variables to keep although they look like secrets (`pdx test --env`), beside the task's own list.
+	AllowEnv []string
 	// GateClass is the slot the run takes: "" is the light slot of a declared task, an undeclared command takes a heavy one.
 	GateClass Class
 	// TeeStdout and TeeStderr, when set, also receive the command's output as it is written (the log keeps it as well): a caller
@@ -118,6 +124,8 @@ type Result struct {
 	Cleanup  func()
 	TreeNote string // why the registered record has no tree ("" when it has one)
 	SumErr   error  // why the summary could not be built, when it could not
+	// Withheld names the caller's variables that were kept from the command as secrets (sorted, no values).
+	Withheld []string
 	// Tail is the end of the command's output (the last 64 KiB at most, kept in memory whatever the log's cap was).
 	Tail []byte
 	// TailCut says the output is longer than Tail, so Tail starts somewhere inside a line.
@@ -153,7 +161,8 @@ func Run(ctx context.Context, req Request) (Result, error) {
 		return fail(&ArgError{Err: err})
 	}
 
-	env := withTaskEnv(req.Env, task.Env)
+	env, withheld := withTaskEnv(req.Env, task.Env, req.AllowEnv)
+	res.Withheld = withheld
 	var handle Handle
 	if req.Recorder != nil {
 		res.TreeNote = req.TreeNote
@@ -400,26 +409,40 @@ func finishFailed(h Handle, reason string, at time.Time) {
 	}
 }
 
-// withTaskEnv is the caller's environment with the task's fixed values (NAME=value entries of its env list) set over it. The
-// fast lane runs in the caller's own tree and environment — warm caches and tool setup are the point of the lane — so the allow
-// list of a worker's clean environment does not apply here; only values the task fixes do. Names the runner reserves
-// (WWD_*, PDX_*) are never taken from a manifest.
-func withTaskEnv(env, taskEnv []string) []string {
-	out := append([]string(nil), env...)
-	for _, e := range taskEnv {
-		name, value, fixed := strings.Cut(e, "=")
-		if !fixed || strings.HasPrefix(name, "WWD_") || strings.HasPrefix(name, "PDX_") {
-			continue
-		}
-		kept := out[:0]
-		for _, kv := range out {
-			if !strings.HasPrefix(kv, name+"=") {
-				kept = append(kept, kv)
-			}
-		}
-		out = append(kept, name+"="+value)
+// withTaskEnv is the caller's environment without its secrets (redact.SecretEnv; a NAME entry of the task's env list keeps
+// one, and so does allowEnv), with the task's fixed values (NAME=value entries) set over it, and the sorted names that were withheld. The fast lane
+// runs in the caller's own tree and environment — warm caches and tool setup are the point of the lane — so the allow list of a
+// worker's clean environment does not apply here. Names the runner reserves (WWD_*, PDX_*) are never taken from a manifest.
+func withTaskEnv(env, taskEnv, allowEnv []string) (out, withheld []string) {
+	allowed, fixedValues := map[string]bool{}, []string(nil)
+	for _, name := range allowEnv {
+		allowed[name] = true
 	}
-	return out
+	for _, e := range taskEnv {
+		name, _, fixed := strings.Cut(e, "=")
+		switch {
+		case strings.HasPrefix(name, "WWD_") || strings.HasPrefix(name, "PDX_"):
+		case fixed:
+			fixedValues = append(fixedValues, e)
+		default:
+			allowed[name] = true
+		}
+	}
+	for _, kv := range env {
+		if name, _, _ := strings.Cut(kv, "="); !allowed[name] && redact.SecretEnv(kv) {
+			withheld = append(withheld, name)
+		} else {
+			out = append(out, kv)
+		}
+	}
+	for _, e := range fixedValues {
+		name, _, _ := strings.Cut(e, "=")
+		out = slices.DeleteFunc(out, func(kv string) bool { return strings.HasPrefix(kv, name+"=") })
+		out = append(out, e)
+		withheld = slices.DeleteFunc(withheld, func(n string) bool { return n == name }) // it is there, with the task's value
+	}
+	slices.Sort(withheld)
+	return out, slices.Compact(withheld)
 }
 
 func withMark(env []string, id string) []string {
@@ -530,4 +553,11 @@ func tailCut(logPath string, n int, logCut bool) bool {
 		return true
 	}
 	return b[0] != '\n'
+}
+
+// Withheld names the variables of Env that the run will not get (what Result.Withheld will say), for a caller that has to
+// say it before the command starts.
+func (r Request) Withheld() []string {
+	_, withheld := withTaskEnv(r.Env, r.Task.Env, r.AllowEnv)
+	return withheld
 }
