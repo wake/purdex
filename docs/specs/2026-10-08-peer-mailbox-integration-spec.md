@@ -86,8 +86,9 @@ CREATE INDEX IF NOT EXISTS peer_names_ref ON peer_names(ref);
   - headless 的 live entry（執行體這一輪的行程）併進執行體列，不另列；它的 pid 掛到執行體列上。
   - 同一個 session id 若出現在 tmux session 列（對話已被拿回終端機、執行體正在退出），以終端機為準，不列執行體列。
 - **清單要完整**：Nexen 的 `List` 是分頁的，要走完所有頁（沿用 `conversations_http.go` 的完整遍歷與重複 cursor 防護）。中途失敗 ⇒ 這一輪不列任何執行體列，並標記 `executions_unavailable`；此時地址沒命中回 `not_ready`（503），不回 `peer_not_found`（比照 `lineage_unavailable`）。
-- `deliverable`：本機 Nexen 的 `capabilities.peer_message` 存在 ⇒ true；否則 false，reason `mailbox_disabled`。
-  - 回給**別台主機**的清單，執行體列一律 `deliverable:false`，reason `mailbox_local_only`（信箱沒開時仍是 `mailbox_disabled`），直到跨主機投遞（§5）做完。
+- `deliverable`：本機的信箱開著，**而且 `[nex.peer] delivery` 是 `native`** ⇒ true。信箱沒開 ⇒ false，reason `mailbox_disabled`；開著但不是 `native`（空字串是 Nexen 的預設 `prompt`，也算）⇒ false，reason `mailbox_not_native`。peer 訊息不可以包成 prompt 送，所以沒開原生通道時寧可不送；`pdx msg send` 回 409 `not_deliverable`，detail 說明原因。改了 `delivery` 要重啟 daemon 才生效。
+  - 例外：開著 `native` 時，Nexen 對三種情況仍會包成 prompt（前一輪被中斷、內文含信封標籤、provider 不支援），由 Nexen 在起行程前決定，這裡擋不到。
+  - 回給**別台主機**的清單，執行體列一律 `deliverable:false`，reason `mailbox_local_only`（在本機也送不到的，保留本機的原因：`mailbox_disabled`、`mailbox_not_native`），直到跨主機投遞（§5）做完。
   - 執行體列帶有執行中那一輪的收訊口，只有信箱可以寫它。別台主機送來的訊息與 team 通知（`findTarget`）、經 helper 的回覆（`findReplier`）遇到執行體列一律拒絕，不看 `deliverable`。
 - nex module 透過 service registry 提供這份清單與投遞入口；peers module 在請求時**選擇性**取用（nex 沒開就沒有執行體列，peers 照常運作），不加硬依賴。
 
@@ -194,7 +195,7 @@ CREATE INDEX IF NOT EXISTS peer_names_ref ON peer_names(ref);
 ## 10. 測試重點
 
 - 虛擬名：後綴＝ref 前兩碼；基底三種來源順序；截短到 64；不合格基底不配名；配發一次後 `/rename`、換名都不變；接力繼承；手動 `/clear` 新配；同名 → ambiguous；registry 名不再路由＋遷移提示；遠端舊版退回。
-- 執行體列：睡著／醒著都只有一列；併列；未開信箱 → `mailbox_disabled`；nex 沒開時 peers 照常。
+- 執行體列：睡著／醒著都只有一列；併列；未開信箱 → `mailbox_disabled`；沒開原生通道 → `mailbox_not_native`；nex 沒開時 peers 照常。
 - 最後一跳：欄位對應表逐欄；`delivered`／`queued`；四類錯誤對應；自己送自己；不呼叫 interrupt（測試要能證明沒呼叫）；稽核列。
 - 跨主機：執行體列經 `name` 解析；收件端走信箱；from/reply 用收件端 alias。
 - 設定：預設開；壞樣板在 PUT 被擋；PUT 原樣帶回樣板；`Equal` 觸發需要重啟。
