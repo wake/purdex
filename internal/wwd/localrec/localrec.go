@@ -4,6 +4,7 @@ package localrec
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -30,13 +31,20 @@ type API interface {
 }
 
 // Recorder registers fast-lane runs with wwd.
-type Recorder struct{ API API }
+type Recorder struct {
+	API API
+	// Waiter names this caller to wwd while it waits for a lock: one name for all the times it asks (wire.LocalRunRequest).
+	Waiter string
+}
+
+// New returns a Recorder with a name of its own.
+func New(api API) Recorder { return Recorder{API: api, Waiter: rand.Text()} }
 
 var _ fastlane.Recorder = Recorder{}
 
 // Register records the run as a running job. A lock held by another job on this host is fastlane.ErrLocksBusy.
 func (r Recorder) Register(ctx context.Context, body submit.Body) (fastlane.Handle, error) {
-	req := wire.LocalRunRequest{JobSubmission: body}
+	req := wire.LocalRunRequest{JobSubmission: body, Waiter: r.Waiter}
 	if err := req.Validate(); err != nil {
 		return nil, err
 	}

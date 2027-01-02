@@ -31,7 +31,7 @@ import (
 var ErrNotLocal = errors.New("fastlane: the task does not allow the local fast lane for these arguments")
 
 // ErrLocksBusy: another job on this host holds a lock the task needs. The caller sends the task through the queue.
-var ErrLocksBusy = errors.New("fastlane: a lock of the task is held by another job on this host")
+var ErrLocksBusy = errors.New("fastlane: another job on this host holds a lock of the task, or came first for it")
 
 // ErrSlotBusy: this host has no slot for the run now (wwd's own, taken when the run is registered). Nothing was run; the caller waits
 // and asks again, like for ErrLocksBusy.
