@@ -11,6 +11,7 @@ import type { Tab } from '../types/tab'
 import { dockKey, emptyDraft, readDockDraft, writeDockDraft } from './conversations/dock-memory'
 import { isFolded, noteDeckPane, setOpen } from './conversations/fold-memory'
 import { readScrollMemo, writeScrollMemo } from './nex/transcript-scroll-memory'
+import { watchOpenTabs } from './open-panes'
 import { __resetMasterWorldForTest } from './profile/master-world'
 import { deleteSlave, switchActiveProfile } from './profile/switch-active'
 
@@ -152,5 +153,16 @@ describe('before the profiles have been read from storage', () => {
     await useLocalProfilesStore.persist.rehydrate()
     await settle()
     expect(kept('m').view).toBe(false)
+  })
+})
+
+describe('watchOpenTabs', () => {
+  it('uninstalled, does not run the look it had scheduled', async () => {
+    const prune = vi.fn()
+    const off = watchOpenTabs(prune)
+    useTabStore.getState().closeTab('m-term')
+    off()
+    await settle()
+    expect(prune).not.toHaveBeenCalled()
   })
 })

@@ -29,8 +29,10 @@ export function openPaneIds(): Set<string> {
  */
 export function watchOpenTabs(prune: (tabs: Tab[]) => void): () => void {
   let scheduled = false
+  let stopped = false
   const check = () => {
     scheduled = false
+    if (stopped) return
     // An empty tab world is real after the last tab closed, but also what the store looks like before it has hydrated.
     if (Object.keys(useTabStore.getState().tabs).length === 0 && !useTabStore.persist.hasHydrated()) return
     if (!useLocalProfilesStore.persist.hasHydrated() || !readMasterWorld().settled) return
@@ -50,5 +52,8 @@ export function watchOpenTabs(prune: (tabs: Tab[]) => void): () => void {
     useTabStore.persist.onFinishHydration(schedule),
     useLocalProfilesStore.persist.onFinishHydration(schedule),
   ]
-  return () => { for (const off of offs) off() }
+  return () => {
+    stopped = true
+    for (const off of offs) off()
+  }
 }

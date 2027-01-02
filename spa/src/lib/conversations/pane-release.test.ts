@@ -6,6 +6,7 @@ import { useTabStore } from '../../stores/useTabStore'
 import { readScrollMemo, writeScrollMemo } from '../nex/transcript-scroll-memory'
 import { draftKey, readDraft, writeDraft, clearAllDrafts } from './draft-memory'
 import { addAttachment, clearAllAttachments, readAttachments } from './attachment-memory'
+import { dockKey, emptyDraft, readDockDraft, writeDockDraft } from './dock-memory'
 import { deckPanes, isFolded, noteDeckPane, setOpen } from './fold-memory'
 import { chatScrollKey, clearAllPanels, conversationBinding, openPanel, readPanel } from './panel-memory'
 import { openSidebarTab, readSidebar } from './sidebar-memory'
@@ -107,6 +108,13 @@ describe('releasePane', () => {
     expect(getTreeMemory(A)).toBeUndefined()
     expect(getTreeMemory(B)?.selected).toBe('y')
     clearAllTreeMemory()
+  })
+
+  it('frees what was typed into the pane\'s question cards', () => {
+    const asked = [{ question: 'q?', multiple: false, options: [{ label: 'x', description: '' }] }]
+    for (const pane of [A, B]) writeDockDraft(dockKey(pane, 'a1'), { ...emptyDraft(asked), reply: 'half' })
+    releasePane(A)
+    expect([A, B].map((pane) => readDockDraft(dockKey(pane, 'a1'), asked).reply)).toEqual(['', 'half'])
   })
 
   it('frees the memories of EVERY session the pane showed', () => {

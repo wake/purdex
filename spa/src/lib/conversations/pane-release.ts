@@ -16,6 +16,7 @@
 //   review       (git-review/review-memory)  pane\0host\0session                       releasePane, retireStaleSessions (aborts the query)
 //   file tree    (file-tree-memory)         pane                                          releasePane
 //   jump request (jump-memory)             pane\0session (deck and chat)  releasePane, retireStaleSessions
+//   question card (dock-memory)            pane\0approval                                releasePane
 //   deck panes   (fold-memory `shown`)     pane                                          releasePane
 //   waiting text (pane-composer)           pane                                          releasePane, and as soon as its tab is closed
 //
@@ -39,6 +40,7 @@ import { forgetUploadsWhere } from './attachment-upload'
 import { adaptersWhere, forgetAdaptersWhere } from './deck-adapter'
 import { forgetClearedWhere } from './draft-clear'
 import { forgetDraftsWhere, draftKey } from './draft-memory'
+import { forgetDockDraftsOfPane } from './dock-memory'
 import { forgetDeckPane, forgetFoldsOfPane } from './fold-memory'
 import { forgetChangesOfPane } from '../git-review/changes-memory'
 import { forgetTreeMemory } from '../file-tree-memory'
@@ -85,6 +87,7 @@ export function releasePane(paneId: string): void {
   forgetJumpsOfPane(paneId)
   forgetScrollMemo(paneId)
   forgetScrollMemosWithPrefix(paneId)
+  forgetDockDraftsOfPane(paneId)
   forgetDeckPane(paneId)
   forgetPaneComposer(paneId)
 }
