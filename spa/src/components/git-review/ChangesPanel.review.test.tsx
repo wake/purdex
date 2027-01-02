@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { GitReview, GitStatus } from '../../lib/git-review/api'
 import { changesKey, clearAllChanges } from '../../lib/git-review/changes-memory'
 import { clearAllReviews, refreshReview } from '../../lib/git-review/review-memory'
@@ -101,6 +101,20 @@ describe('a Gitea pull request in the changes panel', () => {
     expect(gitReview).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: t('changes.refresh') }))
     await waitFor(() => expect(gitReview).toHaveBeenCalledTimes(2))
+  })
+})
+
+describe('an answer for another branch', () => {
+  it('is not shown, and the next list asks again', async () => {
+    gitStatus.mockImplementation(async () => status())
+    gitReview.mockResolvedValueOnce({ ...review, provider: 'gitea', branch: 'other' })
+    mount()
+    await waitFor(() => expect(gitReview).toHaveBeenCalledTimes(1))
+    await act(async () => {})
+    expect(screen.queryByText('Add the thing')).toBeNull()
+    gitReview.mockResolvedValue({ ...review, provider: 'gitea', branch: status().branch })
+    fireEvent.click(screen.getByRole('button', { name: 'origin/main' }))
+    await screen.findByText('Add the thing')
   })
 })
 

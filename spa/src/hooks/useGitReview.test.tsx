@@ -287,6 +287,22 @@ describe('a Gitea host', () => {
     expect(calls()).toBe(3)
   })
 
+  it('is asked again by the next status when the answer was for another branch, and then no more', async () => {
+    serves(() => ({ ...gitea(), branch: 'c' })) // HEAD was on c for a moment; every status says b
+    const { rerender } = mount()
+    await settle()
+    serves(() => ({ ...gitea(), branch: 'b' }))
+    rerender({ visible: true, status: S1 })
+    await settle()
+    expect(calls()).toBe(1)
+    rerender({ visible: true, status: status('2') })
+    await settle()
+    expect(calls()).toBe(2)
+    rerender({ visible: true, status: status('3') })
+    await settle()
+    expect(calls()).toBe(2)
+  })
+
   it('says nothing about another repository', async () => {
     serves(() => gitea())
     const { rerender } = mount()

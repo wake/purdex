@@ -2,7 +2,7 @@
 // each new status of the file list (the list's own refresh drives this), and again after a minute while checks are still running.
 // One effect looks at all the inputs and decides once, as `useChangesRefresh` does.
 // A Gitea server is asked less: not for a new status of the same place and not on a timer, only after the returned
-// function was called (the refresh button), for the next new status.
+// function was called (the refresh button) or the answer was for another branch, for the next new status.
 import { useCallback, useEffect, useRef } from 'react'
 import { cancelReview, knownProvider, refreshReview, reviewPlace, useReview } from '../lib/git-review/review-memory'
 import type { GitStatus } from '../lib/git-review/api'
@@ -42,7 +42,7 @@ export function useGitReview({ key, hostId, sessionId, visible, status }: Args):
     const ask = () => refreshReview(key, hostId, sessionId, reviewPlace(status))
     const gitea = knownProvider(hostId, status.root) === 'gitea'
     const fresh = p?.status !== status
-    const wanted = !gitea || pressed.current || p?.place !== place
+    const wanted = !gitea || pressed.current || p?.place !== place || state?.at !== place // the last: it was answered for another branch
     if (fresh || front) pressed.current = false
     if (front || (fresh && wanted)) { ask(); return }
     // `state` is a dependency: every answer and every failure re-arms the timer (a failed poll keeps the old answer, so it is tried

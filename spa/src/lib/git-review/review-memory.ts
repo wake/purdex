@@ -16,7 +16,7 @@ export interface FeedbackState {
 }
 
 export interface ReviewState {
-  /** The place (repo root and branch) the request was made for: an answer for another one is not this one's. */
+  /** The place (repo root and branch) the request was made for, or the one its answer names: an answer for another one is not this one's. */
   at: string
   review?: GitReview
   /** The last request's error code ('offline' for a network failure); the old `review` stays. */
@@ -61,9 +61,12 @@ export function refreshReview(key: string, hostId: string, sessionId: string, at
     (review) => {
       if (inflight.get(key) !== ac) return
       inflight.delete(key)
-      providers.set(`${hostId}\0${at.split('\0')[0]}`, review.provider)
+      const root = at.split('\0')[0]
+      providers.set(`${hostId}\0${root}`, review.provider)
+      const got = review.branch ? reviewPlace({ root, branch: review.branch }) : at
       const cur = states.get(key)
-      put(key, { ...(cur?.at === at ? cur : {}), at, review, error: undefined, loading: false })
+      if (cur?.at !== got) abortFeedback(key)
+      put(key, { ...(cur?.at === got ? cur : {}), at: got, review, error: undefined, loading: false })
     },
     (e: unknown) => {
       if (inflight.get(key) !== ac) return
