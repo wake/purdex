@@ -127,7 +127,7 @@ func TestGiteaLogin_EnvAndDir(t *testing.T) {
 
 func TestGiteaLogin_TheListIsReadOnceInSixtySeconds(t *testing.T) {
 	list := loginJSON(giteaLogin("work", "https://git.example.invalid", "", "true"))
-	m, d, teaDir, clk := giteaModule(t, "https://git.example.invalid/o/r", step{out: list}, step{out: "[]"})
+	m, d, teaDir, clk := giteaModule(t, "https://git.example.invalid/o/r", step{out: list}, step{out: list})
 	var wg sync.WaitGroup
 	for range 2 {
 		wg.Add(1)
@@ -142,12 +142,10 @@ func TestGiteaLogin_TheListIsReadOnceInSixtySeconds(t *testing.T) {
 	_, err := m.locate(context.Background(), d)
 	require.NoError(t, err)
 	assert.Equal(t, 1, execs(t, teaDir))
-	m.mu.Lock()
-	m.limitedUntil = clk.now().Add(time.Hour) // reading the list reaches no server: a pause does not stop it
-	m.mu.Unlock()
+	m.gate.limited("https://git.example.invalid", time.Hour) // reading the list reaches no server: a pause does not stop it
 	clk.add(2 * time.Second)
 	_, err = m.locate(context.Background(), d)
-	assert.ErrorIs(t, err, errRemoteUnsupported, "the second answer is an empty list")
+	require.NoError(t, err, "expired under the pause: read again")
 	assert.Equal(t, 2, execs(t, teaDir))
 }
 

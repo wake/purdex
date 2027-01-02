@@ -58,12 +58,13 @@ type FailedCheck struct {
 }
 
 // ghRunner starts the gh CLI; bin is the executable (empty: PATH, then probe), timeout and probe are fields for tests.
-// paused, when set, is asked before every gh process: while it says yes none starts.
+// paused, when set, is asked before every gh process: while it says yes none starts. limited is told at once of a rate limit.
 type ghRunner struct {
 	bin     string
 	timeout time.Duration
 	probe   []string
 	paused  func() bool
+	limited func()
 	// logBudget is what all the logs of one feedback may take together (empty: 20 seconds).
 	logBudget time.Duration
 }
@@ -164,6 +165,9 @@ func (g ghRunner) run(ctx context.Context, tag string, args []string) ([]byte, e
 		}
 	default:
 		class = errProviderFailed
+	}
+	if class == errRateLimited && g.limited != nil {
+		g.limited()
 	}
 	code := -1
 	if ee != nil {

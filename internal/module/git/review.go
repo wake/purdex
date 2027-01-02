@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/wake/purdex/internal/devices"
@@ -11,11 +12,11 @@ import (
 )
 
 const (
-	maxGH       = 2 // gh processes at the same time
+	maxGH       = 2 // gh and tea lookups at the same time
 	ghSlotWait  = 5 * time.Second
 	reviewTTL   = 60 * time.Second
 	reviewMax   = 64
-	rateBackoff = 15 * time.Minute // gh does not hand over Retry-After, so the pause is a fixed time
+	rateBackoff = 15 * time.Minute // gh does not hand over Retry-After, so its pause is a fixed time; tea's without one too
 )
 
 var errRemoteUnsupported = errors.New("git: origin is not a supported host")
@@ -71,19 +72,31 @@ func (m *Module) review(ctx context.Context, cwd string) (*Review, error) {
 }
 
 func (m *Module) pullRequest(ctx context.Context, ri remoteInfo) (*Review, error) {
-	if ri.provider != "github" {
-		return nil, errRemoteUnsupported
-	}
-	v, err := m.cached(ctx, ri, "review", func() (any, error) { return m.gh.review(context.Background(), ri.owner, ri.repo, ri.branch) })
+	v, err := m.cached(ctx, ri, "review", func() (any, error) {
+		if ri.provider == "gitea" {
+			return m.tea.review(context.Background(), ri.login, ri.owner, ri.repo, ri.branch)
+		}
+		return m.gh.review(context.Background(), ri.owner, ri.repo, ri.branch)
+	})
 	if err != nil {
 		return nil, err
 	}
 	return v.(*Review), nil
 }
 
-// cached runs fn once per kind+owner/repo+branch at a time under a gh slot, and keeps the answer for reviewTTL, errors too.
+// server is the one a lookup asks, what its pause and allowance are kept under: for Gitea the login's url, so an ssh and an
+// https origin, and another account, are the same.
+func (ri remoteInfo) server() string {
+	if ri.provider == "gitea" {
+		return ri.login.base
+	}
+	return githubServer
+}
+
+// cached runs fn once per server+login+kind+owner/repo+branch at a time under a slot gh and tea share, and keeps the answer for
+// reviewTTL, errors too.
 func (m *Module) cached(ctx context.Context, ri remoteInfo, kind string, fn func() (any, error)) (any, error) {
-	key := kind + "\x00" + ri.owner + "/" + ri.repo + "\x00" + ri.branch
+	key := strings.Join([]string{ri.provider, ri.server(), ri.login.name, kind, ri.owner + "/" + ri.repo, ri.branch}, "\x00")
 
 	m.mu.Lock()
 	now := m.now()
@@ -94,7 +107,7 @@ func (m *Module) cached(ctx context.Context, ri remoteInfo, kind string, fn func
 	}
 	e := m.reviews[key]
 	if e == nil {
-		if now.Before(m.limitedUntil) {
+		if m.gate.admit(ri.server(), 0) != nil { // paused: answered at once, not queued for a slot
 			m.mu.Unlock()
 			return nil, errRateLimited
 		}
@@ -141,7 +154,7 @@ func (m *Module) evictOne() bool {
 	return old != nil
 }
 
-// runReview runs gh on its own context: a caller that goes away does not fail the others waiting on the same entry.
+// runReview runs the lookup on its own context: a caller that goes away does not fail the others waiting on the same entry.
 func (m *Module) runReview(e *reviewEntry, fn func() (any, error)) {
 	defer close(e.done)
 	t := time.NewTimer(m.ghWait)
@@ -155,24 +168,10 @@ func (m *Module) runReview(e *reviewEntry, fn func() (any, error)) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now := m.now()
 	if errors.Is(e.err, errBusy) { // not a verdict about the branch: left already expired, so the next ask tries again
 		return
 	}
-	e.expires = now.Add(reviewTTL)
-	// shortcut: the pause starts here, once the lookup is back, so the other gh process that may be running (maxGH) or
-	// starting in this instant is not stopped. Start gh under a lock shared with this line if one more call under a limit matters.
-	if errors.Is(e.err, errRateLimited) && !now.Before(m.limitedUntil) { // a lookup the pause itself stopped does not push it back
-		m.limitedUntil = now.Add(rateBackoff)
-	}
-}
-
-// ghPaused is asked before every gh process (ghRunner.paused): the limit may have come while a lookup waited for its slot,
-// or between its two queries.
-func (m *Module) ghPaused() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.now().Before(m.limitedUntil)
+	e.expires = m.now().Add(reviewTTL)
 }
 
 // adminOnly: a device, a one-time ticket and a host principal are not the admin. (Same rule as the jobs and pool modules' control routes.)
