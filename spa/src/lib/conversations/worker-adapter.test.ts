@@ -25,10 +25,10 @@ beforeEach(() => {
 })
 
 describe('workerAdapter', () => {
-  it('submit takes the lease and posts the text to the execution', async () => {
+  it('submit takes the lease and posts the text to the execution, with its client_msg_id and an abort signal', async () => {
     const l = lease(); registerWorkerLease(H, E, l)
     expect(await workerAdapter(H, E).port().submit('hi', 'cm1')).toEqual({ kind: 'accepted' })
-    expect(api.sendMessage).toHaveBeenCalledWith(H, E, 'lease-1', 'hi')
+    expect(api.sendMessage).toHaveBeenCalledWith(H, E, 'lease-1', 'hi', 'cm1', expect.any(AbortSignal))
   })
 
   it('interrupt takes the lease and interrupts the execution', async () => {
@@ -67,7 +67,62 @@ describe('workerAdapter', () => {
       const out = workerAdapter(H, E).port().submit('hi', 'cm1')
       await vi.advanceTimersByTimeAsync(SUBMIT_TIMEOUT_MS + 1)
       expect(await out).toEqual({ kind: 'network' })
+      expect(vi.mocked(api.sendMessage).mock.calls[0][5]?.aborted).toBe(true)
     } finally { vi.useRealTimers() }
+  })
+
+  it('a lease that never came in time: nothing was sent, and nothing is when it comes later', async () => {
+    vi.useFakeTimers()
+    try {
+      let give!: (id: string) => void
+      registerWorkerLease(H, E, { ensureLease: () => new Promise<string>((r) => { give = r }), forget: vi.fn() })
+      const out = workerAdapter(H, E).port().submit('hi', 'cm1')
+      await vi.advanceTimersByTimeAsync(SUBMIT_TIMEOUT_MS + 1)
+      expect(await out).toEqual({ kind: 'rejected', status: 0, code: 'lease_timeout', unsent: true })
+      give('lease-late')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(api.sendMessage).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('a lease that comes after the interrupt gave up interrupts nothing: a later turn may be running by then', async () => {
+    vi.useFakeTimers()
+    try {
+      let give!: (id: string) => void
+      registerWorkerLease(H, E, { ensureLease: () => new Promise<string>((r) => { give = r }), forget: vi.fn() })
+      const out = workerAdapter(H, E).port().interrupt()
+      await vi.advanceTimersByTimeAsync(SUBMIT_TIMEOUT_MS + 1)
+      await out
+      give('lease-late')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(api.interruptExecution).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each<[string, unknown, number, string]>([
+    ['a refusal', new NexApiError(409, 'lease_held', 'held'), 409, 'lease_held'],
+    ['a 5xx without a code', new NexApiError(500, 'http_500', 'x'), 500, 'http_500'],
+    ['a dropped connection', new NexApiError(0, 'network', 'dropped'), 0, 'network'],
+    ['anything else', new TypeError('boom'), 0, 'network'],
+  ])('no lease (%s): the message request never went out', async (_name, error, status, code) => {
+    registerWorkerLease(H, E, { ensureLease: () => Promise.reject(error), forget: vi.fn() })
+    expect(await workerAdapter(H, E).port().submit('hi', 'cm1')).toEqual({ kind: 'rejected', status, code, unsent: true })
+    expect(api.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, number, string, object]>([
+    ['without a code may have taken the message', 500, 'http_500', { kind: 'network' }],
+    ['with a code did not', 503, 'draining', { kind: 'rejected', status: 503, code: 'draining' }],
+  ])('a 5xx %s', async (_name, status, code, outcome) => {
+    registerWorkerLease(H, E, lease())
+    vi.mocked(api.sendMessage).mockRejectedValueOnce(new NexApiError(status, code, 'x'))
+    expect(await workerAdapter(H, E).port().submit('hi', 'cm1')).toEqual(outcome)
+  })
+
+  it.each(['stalled', 'failed_to_launch'] as const)('a 200 whose turn did not and will not run (%s) is a refusal', async (delivery) => {
+    registerWorkerLease(H, E, lease())
+    vi.mocked(api.sendMessage).mockResolvedValueOnce({ turn_id: 't', delivery })
+    expect(await workerAdapter(H, E).port().submit('hi', 'cm1')).toEqual({ kind: 'rejected', status: 200, code: delivery })
   })
 
   it('two views of one worker each offer a lease: the newest answers, and the older one when the newest goes', async () => {
@@ -94,7 +149,7 @@ describe('workerAdapter', () => {
   })
 
   it('with no worker view mounted (its lease is gone) a send is refused, not lost: nothing is sent', async () => {
-    expect(await workerAdapter(H, E).port().submit('hi', 'cm1')).toEqual({ kind: 'rejected', status: 0, code: 'pane_closed' })
+    expect(await workerAdapter(H, E).port().submit('hi', 'cm1')).toEqual({ kind: 'rejected', status: 0, code: 'pane_closed', unsent: true })
     expect(await workerAdapter(H, E).port().interrupt()).toEqual({ kind: 'rejected', status: 0, code: 'pane_closed' })
     expect(api.sendMessage).not.toHaveBeenCalled()
   })

@@ -214,8 +214,9 @@ export function pinnedLeaseRelease(hostId: string): ((executionId: string, lease
   }
 }
 
-export function sendMessage(hostId: string, executionId: string, leaseId: string, text: string): Promise<SendResponse> {
-  return postJson(hostId, execPath(executionId, '/messages'), { lease_id: leaseId, text }).then((r) => okJson<SendResponse>(r))
+/** Nexen takes a `clientMsgId` once: sent again, it answers with that turn's present state (`duplicate`), whoever holds the lease. */
+export function sendMessage(hostId: string, executionId: string, leaseId: string, text: string, clientMsgId: string, signal?: AbortSignal): Promise<SendResponse> {
+  return postJson(hostId, execPath(executionId, '/messages'), { lease_id: leaseId, text, client_msg_id: clientMsgId }, 'POST', { signal }).then((r) => okJson<SendResponse>(r))
 }
 
 export function interruptExecution(hostId: string, executionId: string, leaseId: string): Promise<InterruptResponse> {

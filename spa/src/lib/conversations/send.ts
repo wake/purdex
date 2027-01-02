@@ -30,7 +30,8 @@ export type SendOutcome =
   | { kind: 'needs_terminal' }
   | { kind: 'invalid'; code: string }
   /** `typed`: from the terminal's route, whose codes are not words for a person; a worker's are shown. */
-  | { kind: 'rejected'; status: number; code: string; typed?: true }
+  /** `unsent`: the message request never went out. */
+  | { kind: 'rejected'; status: number; code: string; typed?: true; unsent?: true }
   | { kind: 'network' }
 
 /** The request may have run (or still run): never resent automatically, settled from the transcript. */
@@ -43,6 +44,8 @@ export interface SendPort {
   interrupt(): Promise<SendOutcome>
   /** A port fixed on where `submit` would go now, for a request that has to wait first. A port that has it is the only one the queue delays. */
   pin?(): SendPort
+  /** The same `client_msg_id` sent again gets the first answer's turn back: the other side never takes the message twice. */
+  replays?: true
   /**
    * How the transcript echoes a message this port handed over, when it is not the terminal's (a row stamped within seconds of the hand-out, source
    * `user`): the sources that count as the echo, and how long after the answer a row may still be taken for it. A worker's message may wait in
