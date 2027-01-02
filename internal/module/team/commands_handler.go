@@ -209,7 +209,7 @@ func (m *Module) handleTeamCommand(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if cmd.Kind == team.CommandKill && plan.Consent && killedOutcome(res.Body) {
+	if cmd.Kind == team.CommandKill && plan.Consent {
 		// Decided and logged (or replayed): now the signal, which a failure here leaves to the lead host's retry of this
 		// very command (a replay signals again). The consent is read once more right before it (the window left is the
 		// signal call itself, as for every write of this route); a consent withdrawn since leaves the decision standing
@@ -217,12 +217,20 @@ func (m *Module) handleTeamCommand(w http.ResponseWriter, r *http.Request) {
 		if m.beforeKillSignal != nil {
 			m.beforeKillSignal()
 		}
-		if again, _, ok := m.peerEntry(principal.Alias); !ok || again.HostID != entry.HostID || !again.AllowTeam {
+		allowed := func() bool {
+			again, _, ok := m.peerEntry(principal.Alias)
+			return ok && again.HostID == entry.HostID && again.AllowTeam
+		}
+		if !allowed() {
 			m.kickRemoteNotices()
 			m.writeJSON(w, http.StatusOK, team.TeamCommandAnswer{ID: cmd.ID, HostID: ourHostID, Outcome: res.Body})
 			return
 		}
-		if status, code, detail := m.signalKill(cmd.MK); status != 0 {
+		status, code, detail := m.signalKill(cmd.MK)
+		if status == 0 {
+			status, code, detail = m.closeSpawnedSession(cmd.MK, allowed)
+		}
+		if status != 0 {
 			m.writeCommandErr(w, status, code, detail)
 			return
 		}

@@ -117,3 +117,30 @@ func TestConditionalKill_BoundedSendsAndReadsTheSame(t *testing.T) {
 		}
 	}
 }
+
+// The tagged one has the same deadline, and sends what the plain tagged one sends.
+func TestConditionalKill_TheTaggedBoundedOneEndsAtItsDeadline(t *testing.T) {
+	const op = "00000000-0000-4000-8000-000000000001"
+	r := &tmux.RealExecutor{}
+	args := filepath.Join(t.TempDir(), "args")
+	stubTmux(t, fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %q\n", args))
+	var sent [2]string
+	for i, kill := range []func(string, string, string, string) (bool, error){r.KillSessionIfTagged, r.KillSessionIfTaggedBounded} {
+		if killed, err := kill("$3", "4471:1788740000", "@pdx_spawn_op", op); err != nil || !killed {
+			t.Fatalf("kill %d = %v, %v", i, killed, err)
+		}
+		b, err := os.ReadFile(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent[i] = string(b)
+	}
+	if sent[0] != sent[1] {
+		t.Errorf("plain   %q\nbounded %q", sent[0], sent[1])
+	}
+	stubTmux(t, "#!/bin/sh\nexec sleep 3\n")
+	tmux.SetKillDeadline(t, 50*time.Millisecond)
+	if killed, err := r.KillSessionIfTaggedBounded("$3", "4471:1788740000", "@pdx_spawn_op", op); killed || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("= %v, %v, want a timeout", killed, err)
+	}
+}
