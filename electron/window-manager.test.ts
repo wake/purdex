@@ -22,7 +22,7 @@ vi.mock('electron', () => {
       const entry = { setWindowOpenHandler: vi.fn(), on: vi.fn(), loadURL: this.loadURL, nav: (() => {}) as never, redirect: (() => {}) as never }
       const on = vi.fn((ev: string, h: never) => { if (ev === 'will-navigate') entry.nav = h; if (ev === 'will-redirect') entry.redirect = h })
       entry.on = on
-      this.webContents = { setWindowOpenHandler: entry.setWindowOpenHandler, on, send: vi.fn() }
+      this.webContents = { setWindowOpenHandler: entry.setWindowOpenHandler, on, send: vi.fn(), isCrashed: () => false }
       created.push(entry)
       BrowserWindow.last = this
     }
@@ -207,14 +207,48 @@ describe('WindowManager stops reloading a page that keeps crashing', () => {
     expect([loads(), showMessageBox.mock.calls.length]).toEqual([6, 1])
   })
 
-  it('the ten seconds run from when the page took over, also after a reload by the user', async () => {
-    const { crash, emit, showMessageBox } = setup()
-    for (let i = 0; i < 3; i++) {
-      await vi.advanceTimersByTimeAsync(20_000)
-      emit('did-navigate')
-      await crash(5000)
-    }
+  it('a reload by the user: the page before it that lasted starts the count over, and the new one has its own ten seconds', async () => {
+    const { loads, crash, emit, showMessageBox } = setup()
+    await crash(); await crash()
+    await vi.advanceTimersByTimeAsync(20_000)
+    emit('did-navigate')
+    await crash(5000); await crash()
+    expect([loads(), showMessageBox.mock.calls.length]).toEqual([4, 0])
+    emit('did-navigate')
+    await crash(5000)
     expect(showMessageBox).toHaveBeenCalledTimes(1)
+  })
+
+  it('the clock of the Mac set back does not make a page that lasted look short-lived', async () => {
+    const { crash, showMessageBox } = setup()
+    await crash(); await crash()
+    await vi.advanceTimersByTimeAsync(20_000)
+    vi.setSystemTime(0)
+    await crash()
+    expect(showMessageBox).not.toHaveBeenCalled()
+  })
+
+  it('a question that could not be asked: the next crash is dealt with again', async () => {
+    const { loads, crash, showMessageBox } = setup()
+    showMessageBox.mockRejectedValueOnce(new Error('no'))
+    for (let i = 0; i < 3; i++) await crash()
+    expect([loads(), showMessageBox.mock.calls.length]).toEqual([2, 1])
+    await crash()
+    expect(showMessageBox).toHaveBeenCalledTimes(2)
+  })
+
+  it('a window whose page is gone takes nothing in: not offered, and a workspace stays where it was', () => {
+    created.length = 0
+    const wm = new WindowManager(noDialog)
+    const [a, b] = [wm.createWindow(), wm.createWindow()]
+    for (const w of [a, b]) Object.assign(w, { getTitle: () => 'w' })
+    const ids = wm.getAll().map((w) => w.id)
+    expect(wm.handleMergeWorkspace('{}', ids[1])).toBe(true)
+    b.webContents.isCrashed = () => true
+    expect(wm.getAll().map((w) => w.id)).toEqual([ids[0]])
+    vi.mocked(b.webContents.send).mockClear()
+    expect(wm.handleMergeWorkspace('{}', ids[1])).toBe(false)
+    expect(b.webContents.send).not.toHaveBeenCalled()
   })
 
   it('each window has its own count', async () => {

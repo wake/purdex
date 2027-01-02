@@ -85,9 +85,14 @@ export class WindowManager {
 
     let crashes = 0
     let asking = false
-    let loadedAt = Date.now()
+    let loadedAt = performance.now()
+    const lasted = () => performance.now() - loadedAt >= CRASH_LOOP_MS
+    const loaded = () => {
+      if (lasted()) crashes = 0
+      loadedAt = performance.now()
+    }
     const reload = () => {
-      loadedAt = Date.now()
+      loaded()
       this.loadSPA(win)
     }
     win.webContents.on('render-process-gone', (_event, details) => {
@@ -97,10 +102,13 @@ export class WindowManager {
         if (win.isDestroyed()) return
         this.onPageGone?.(win)
         if (asking) return
-        crashes = Date.now() - loadedAt < CRASH_LOOP_MS ? crashes + 1 : 0
+        crashes = lasted() ? 0 : crashes + 1
         if (crashes < MAX_CRASHES) return reload()
         asking = true
-        void this.askAfterCrashes(win).then((again) => {
+        void this.askAfterCrashes(win).catch((err) => {
+          console.error('[WindowManager] could not ask after the crashes:', err)
+          return false
+        }).then((again) => {
           asking = false
           if (!again) return
           crashes = 0
@@ -110,7 +118,7 @@ export class WindowManager {
     })
     // Every way to reload, once the next document has taken over. An error page does too, and says so in its own event (as ReadyWindows).
     win.webContents.on('did-navigate', () => {
-      loadedAt = Date.now()
+      loaded()
       this.onPageGone?.(win)
     })
     win.webContents.on('did-fail-provisional-load', (_event, code, _description, _url, isMainFrame) => {
@@ -187,7 +195,7 @@ export class WindowManager {
   getAll(excludeWebContents?: Electron.WebContents): WindowInfo[] {
     const excludeWin = excludeWebContents ? BrowserWindow.fromWebContents(excludeWebContents) : null
     return Array.from(this.windows.entries())
-      .filter(([, win]) => !win.isDestroyed() && win !== excludeWin)
+      .filter(([, win]) => !win.isDestroyed() && !win.webContents.isCrashed() && win !== excludeWin)
       .map(([id, win]) => ({ id, title: win.getTitle() || 'Purdex' }))
   }
 
@@ -226,7 +234,7 @@ export class WindowManager {
 
   handleMergeWorkspace(payload: string, targetWindowId: string): boolean {
     const target = this.windows.get(targetWindowId)
-    if (!target || target.isDestroyed()) return false
+    if (!target || target.isDestroyed() || target.webContents.isCrashed()) return false // the caller keeps it
     target.webContents.send('workspace:received', payload)
     target.show()
     target.focus()
