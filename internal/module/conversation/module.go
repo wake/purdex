@@ -18,6 +18,7 @@ import (
 	"github.com/wake/purdex/internal/convturns"
 	"github.com/wake/purdex/internal/core"
 	"github.com/wake/purdex/internal/module/agent"
+	"github.com/wake/purdex/internal/slashcmds"
 	"github.com/wake/purdex/internal/team"
 )
 
@@ -81,6 +82,8 @@ type Module struct {
 	subSem    chan struct{}
 	searchSem chan struct{}    // bounds the searches scanning at once
 	now       func() time.Time // the search batch clock; tests step it
+
+	slash slashcmds.Cache // command lists (slash_commands.go)
 
 	// typed submit (K-1a-2)
 	td             *typedDeps   // nil: the daemon's services; tests inject
@@ -238,6 +241,7 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /ws/conversations/{provider}/{session_id}", m.handleWS)
 	mux.HandleFunc("POST /api/conversations/{provider}/{session_id}/submit", m.handleSubmit) // through the session's mod (U3-0b); not a device route
 	mux.HandleFunc("POST /api/conversations/{provider}/{session_id}/interrupt", m.handleInterrupt)
+	mux.HandleFunc("GET /api/slash-commands", m.handleSlashCommands)                     // what the input box may send, and the models; a device route
 	mux.HandleFunc("POST /api/sessions/{code}/submit", m.handleSessionSubmit)            // typing into Claude Code (K-1a-2); a device route
 	mux.HandleFunc("POST /api/sessions/{code}/submit-reset", m.handleSessionSubmitReset) // submit that clears the way first (P2a-2); a device route
 	mux.HandleFunc("POST /api/sessions/{code}/recall", m.handleSessionRecall)            // take the queued messages back into the app (K-1b); a device route
