@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -243,4 +244,54 @@ func TestRecall_RefusedAndUnknownAnswersNameNothing(t *testing.T) {
 			assert.NotEqual(t, stageRecalled, stagesOf(re.mod)["a"].Stage)
 		})
 	}
+}
+
+// The take-back ended lossy, but until Claude Code writes the popAll rows a follower still sees the full queue of before it (#4629):
+// that look must not set lossy again, or an id that had left the queue earlier stays queued for 30 minutes.
+func TestStages_ALookAtTheOldFullQueueAfterARecallIsNotLossy(t *testing.T) {
+	base := time.UnixMilli(1791378000000)
+	now := base.Add(time.Minute)
+	full := func(t *testing.T) (*recallEnv, func() string) {
+		var rows, texts []string
+		for i := range ccnorm.MaxQueueEntries {
+			texts = append(texts, fmt.Sprintf("q%d", i))
+			rows = append(rows, queueRowAt("enqueue", texts[i], float64(100+i)))
+		}
+		re := newRecallEnv(t, rows...)
+		now = base.Add(time.Minute)
+		re.tune(func(tn *typedTuning) { tn.now = func() time.Time { return now } })
+		l := &re.mod.stages
+		l.begin(sid, "a", "question 0", base)
+		l.set(sid, "a", stageEntered, "", "fill", base)
+		l.observe(sid, []ccnorm.Queued{uq("question 0", base)}, false, nil, base) // queued, then read: its row is not among the fifty
+		re.popped = strings.Join(texts, "\n")
+		return re, func() string {
+			all, _ := l.snapshot(sid, now)
+			require.Len(t, all, 1)
+			return all[0].Stage
+		}
+	}
+	look := func(t *testing.T, re *recallEnv) {
+		entry, release, err := re.mod.cache.Acquire(t.Context(), sid)
+		require.NoError(t, err)
+		defer release()
+		re.mod.observeStages(sid, entry)
+	}
+
+	t.Run("the id that left earlier is settled", func(t *testing.T) {
+		re, stage := full(t)
+		look(t, re)
+		require.Equal(t, stageQueued, stage(), "the premise: a full queue proves nothing")
+		re.ok(t, re.recall("rc"), re.popped)
+		look(t, re)
+		assert.Equal(t, stageRead, stage())
+	})
+
+	t.Run("a queue still full when the recall is long past may be missing rows", func(t *testing.T) {
+		re, stage := full(t)
+		re.ok(t, re.recall("rc"), re.popped)
+		now = now.Add(recallTakenTTL)
+		look(t, re)
+		assert.Equal(t, stageQueued, stage())
+	})
 }
