@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/wake/purdex/internal/config"
 	"github.com/wake/purdex/internal/middleware"
@@ -260,6 +261,8 @@ func wireFromRecord(hostID string, rec ipeers.PeerRecord, declaredMode string) i
 // whose every outcome is recorded.
 func (m *Module) handleSend(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+
+	started := time.Now()
 
 	// 1. Admin only (the auth layer's HostRoutePolicy already refuses a host
 	// principal here; enforced again in depth).
@@ -610,7 +613,7 @@ func (m *Module) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if toExecution {
-		m.sendExecution(w, r, id, dreq, target.ExecutionID, origin.Address, ipeers.SendResponse{
+		m.sendExecution(w, r, started, id, dreq, target.ExecutionID, origin.Address, ipeers.SendResponse{
 			MsgID: msgID, ToHostID: targetHostID, ToAddress: toAddress, To: to, EffectiveMode: mode,
 		})
 		return

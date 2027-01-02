@@ -182,7 +182,7 @@ func TestNoteUncertainSend_Queued(t *testing.T) {
 	sr := ipeers.SendResponse{MsgID: "11111111-2222-3333-4444-555555555555", Result: ipeers.ResultQueued}
 	for zh, parts := range map[bool][]string{
 		false: {"pdx x: ", sr.MsgID, "queued", "Do not send it again"},
-		true:  {"pdx x: ", sr.MsgID, "排隊", "不要重送"},
+		true:  {"pdx x: ", sr.MsgID, "queued", "不要重送"},
 	} {
 		var stderr bytes.Buffer
 		noteUncertainSend(&stderr, "pdx x", sr, zh)

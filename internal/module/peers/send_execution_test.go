@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/wake/purdex/internal/middleware"
 	ipeers "github.com/wake/purdex/internal/peers"
 	"github.com/wake/purdex/internal/peers/execpeers"
+	"github.com/wake/purdex/internal/store"
 )
 
 // The mailbox arm of /send (peer mailbox spec §4.2), against a fake engine.
@@ -157,7 +159,7 @@ func TestSendExecution_LateOutcomeReachesTheLog(t *testing.T) {
 			if resp.Result != ipeers.ResultDeliveryUncertain {
 				t.Fatalf("result = %q, want delivery_uncertain", resp.Result)
 			}
-			if row := s.onlyRow(); row.Result != ipeers.ResultDeliveryUncertain || row.Error == "" {
+			if row := s.onlyRow(); row.Result != ipeers.ResultDeliveryUncertain || row.Error == "" || row.EffectiveMode != "" {
 				t.Errorf("row while waiting = %+v", row)
 			}
 			close(release)
@@ -165,6 +167,9 @@ func TestSendExecution_LateOutcomeReachesTheLog(t *testing.T) {
 			msgs := decodeLog(t, getLog(t, s.m, adminCtx(), ""))
 			if len(msgs) != 1 || msgs[0]["msg_id"] != resp.MsgID || msgs[0]["result"] != tc.result || msgs[0]["native_msg_id"] != "T9" {
 				t.Fatalf("log = %+v, want the final result %q", msgs, tc.result)
+			}
+			if mode := msgs[0]["effective_mode"]; (mode == ipeers.ModePrompting) != (tc.err == nil) {
+				t.Errorf("effective_mode = %q, want one only for a message the worker got", mode)
 			}
 			if text := msgs[0]["error"].(string); !strings.Contains(text, tc.text) || tc.text == "" && text != "" {
 				t.Errorf("log error = %q, want %q", text, tc.text)
@@ -202,6 +207,75 @@ func TestSendExecution_CallerLeavesAndTheOutcomeIsStillRecorded(t *testing.T) {
 	s.m.workers.Wait()
 	if row := s.onlyRow(); row.Result != ipeers.ResultDelivered || row.NativeMsgID != "T9" {
 		t.Errorf("row = %+v, want the delivery recorded", row)
+	}
+}
+
+// What the request had already used comes off the wait.
+func TestSendExecution_TimeAlreadySpentShortensTheWait(t *testing.T) {
+	release := make(chan struct{})
+	s, _, req := execSendEnv(t, func(execpeers.PeerSend) (execpeers.PeerSendResult, error) {
+		<-release
+		return execpeers.PeerSendResult{Delivery: execpeers.DeliveryDelivered}, nil
+	})
+	defer s.m.workers.Wait()
+	defer close(release)
+	rr := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r := httptest.NewRequest(http.MethodPost, "/api/peers/send", nil)
+		s.m.sendExecution(rr, r, time.Now().Add(-ipeers.SenderWorstCase), 1, ipeers.DeliverRequest{MsgID: "m", Text: req.Text}, "E1", "mlab/a", ipeers.SendResponse{})
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("it waits as if nothing had been spent")
+	}
+}
+
+// An outcome that is there when the wait ends is recorded, whichever of the
+// two is seen first, and also when the module no longer takes workers.
+func TestFollowMailbox_AnOutcomeAlreadyThereIsRecorded(t *testing.T) {
+	s := newSendEnv(t, envOpts{})
+	for i := 0; i < 40; i++ {
+		id, err := s.f.audit.Insert(store.PeerMessage{MsgID: "m", Direction: store.DirOut})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 39 {
+			s.m.noticeMu.Lock()
+			s.m.noticeClosed = true
+			s.m.noticeMu.Unlock()
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		done := make(chan mailboxOutcome, 1)
+		done <- mailboxOutcome{res: execpeers.PeerSendResult{Delivery: execpeers.DeliveryDelivered}}
+		s.m.followMailbox(ctx, cancel, done, id, "m", ipeers.ModePrompting)
+		s.m.workers.Wait()
+	}
+	for i, row := range s.rows() {
+		if row.Result != ipeers.ResultDelivered {
+			t.Fatalf("row %d = %+v, want the outcome that was there", i, row)
+		}
+	}
+}
+
+// The engine takes at most 128 bytes of reply address; a longer name is
+// replaced by the ref, which reaches the same session.
+func TestSendExecution_ALongSenderNameRepliesToTheRef(t *testing.T) {
+	s, f, _ := execSendEnv(t, nil)
+	for n, want := range map[int]string{128: "", 129: "mlab/_abc123"} {
+		from := "mlab/" + strings.Repeat("n", n-5)
+		if want == "" {
+			want = from
+		}
+		r := httptest.NewRequest(http.MethodPost, "/api/peers/send", nil)
+		s.m.sendExecution(httptest.NewRecorder(), r, time.Now(), 1, ipeers.DeliverRequest{MsgID: "m", From: ipeers.WireFrom{Address: "_abc123"}}, "E1", from, ipeers.SendResponse{})
+		sent := f.sends()
+		if got := sent[len(sent)-1]; got.ReplyTo != want || got.FromName != from {
+			t.Errorf("%d bytes: reply_to %q from_name %q, want reply_to %q", n, got.ReplyTo, got.FromName, want)
+		}
 	}
 }
 

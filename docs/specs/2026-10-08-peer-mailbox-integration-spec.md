@@ -98,12 +98,12 @@ CREATE INDEX IF NOT EXISTS peer_names_ref ON peer_names(ref);
 | Nexen 欄位 | 來源 |
 |---|---|
 | `from_name` | 寄件者的虛擬地址（`mlab/purdex-54-k3`；沒配名時 `mlab/_k3m9qz`） |
-| `reply_to` | 同上 |
+| `reply_to` | 同上；超過 Nexen 的 128 bytes 時改用 `<alias>/_<ref>` |
 | `from_mode` | 寄件端宣告：`bypass` → `bypass`，其他 → `prompting` |
 | `msg_id` | pdx 這則的 msg_id（UUID，符合 shell word） |
 | `text` | 原文 |
 
-- 結果對應：`delivered` → `delivered`；`queued` → **新的結果值 `queued`**（CLI 顯示 `sent … → <address> (queued, …)`）。
+- 結果對應：`delivered` → `delivered`；`queued` → **新的結果值 `queued`**（CLI 顯示 `sent … → <address> (queued, …)`）。`queued` 只表示信箱收下了；之後 worker 結束而沒讀到時，稽核不會更新。
 - **能不能重送**只看訊息有沒有交給行程：回錯誤＝沒有交出去，可以再送；`delivery_uncertain`＝可能已經送到，不要重送。
 - **以那一輪的紀錄為準**：Nexen v0.28.0 的答案有幾處和實際不符，所以回 `delivered`、或錯誤帶 turn id、或遇到沒列出的錯誤時，用 `msg_id` 讀一次那一輪（只讀一次，不輪詢）：
   - 已撤回，或結束了而沒有行程編號 ⇒ 沒有交出去，回錯誤。例外是 `detail` 以 `provider handshake` 開頭：包在 prompt 裡的訊息在這之前就寫進 stdin 了 ⇒ `delivery_uncertain`（`handshake_failed`）。
@@ -111,7 +111,7 @@ CREATE INDEX IF NOT EXISTS peer_names_ref ON peer_names(ref);
   - 只被另一個呼叫認領、還沒有行程 ⇒ `delivery_uncertain`。
   - 讀不到：Nexen 回 `delivered` 時照它的答案；回錯誤時 `delivery_uncertain`。
   - 那一輪跑完才發現沒有我們的 `msg_id`（`unconfirmed`）時通常已經答覆過了，看不到。
-- 等待：投遞正常 0.5～2 秒，最壞約 62 秒。daemon 最多等 15 秒就答覆寄件者 `delivery_uncertain`，投遞在背景跑完（上限 75 秒，關機時結束），最後結果補進稽核紀錄。不自動重送。
+- 等待：投遞正常 0.5～2 秒，最壞約 62 秒。daemon 最多等 15 秒（前面的步驟用掉太多時更短，總共不超過 `SenderWorstCase`）就答覆寄件者 `delivery_uncertain`，投遞在背景跑完（上限 75 秒，關機時結束），最後結果補進稽核紀錄。不自動重送。
 - 錯誤對應（in-process 呼叫拿到的是 Nexen 的 error 值，依 `errors.Is` 判斷；detail 的代碼是 Purdex 自己定的固定字串，名稱比照 Nexen HTTP 碼）：
 
 | Nexen 錯誤 | HTTP | pdx 碼 | detail |

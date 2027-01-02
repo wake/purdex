@@ -272,7 +272,7 @@ const (
 const (
 	ResultDelivered         = "delivered"
 	ResultDeliveryUncertain = "delivery_uncertain"
-	ResultQueued            = "queued" // a worker's mailbox holds it until the running turn ends
+	ResultQueued            = "queued" // a worker's mailbox holds it behind the turns before it
 )
 
 // WireFrom identifies the sending side of a delivery: which host, which

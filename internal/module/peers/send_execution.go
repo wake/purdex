@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	ipeers "github.com/wake/purdex/internal/peers"
@@ -18,6 +19,9 @@ import (
 // mailboxDeliveryCap is how long the outcome of one delivery is waited for
 // once its sender has been answered: the engine takes about 62 s at worst.
 const mailboxDeliveryCap = 75 * time.Second
+
+// maxReplyTo is the engine's limit on reply_to (execution/peer.go).
+const maxReplyTo = 128
 
 // mailboxPending is the audit text of a row whose outcome is not known yet.
 const mailboxPending = "the worker's mailbox had not answered yet"
@@ -107,8 +111,10 @@ func (o mailboxOutcome) verdict() mailboxVerdict {
 
 // sendExecution hands dreq's message to the execution's mailbox and writes the
 // /send response. answer is the response so far; the audit row auditID gets
-// every outcome, also one that comes after the sender was answered.
-func (m *Module) sendExecution(w http.ResponseWriter, r *http.Request, auditID int64, dreq ipeers.DeliverRequest, executionID, originAddress string, answer ipeers.SendResponse) {
+// every outcome, also one that comes after the sender was answered. started is
+// when the request came in: what was spent before this comes off the wait, so
+// the answer stays ahead of the caller's own timeout.
+func (m *Module) sendExecution(w http.ResponseWriter, r *http.Request, started time.Time, auditID int64, dreq ipeers.DeliverRequest, executionID, originAddress string, answer ipeers.SendResponse) {
 	if answer.EffectiveMode != ipeers.ModeBypass { // the mailbox knows two modes; an undeclared one is the careful one
 		answer.EffectiveMode = ipeers.ModePrompting
 	}
@@ -126,6 +132,11 @@ func (m *Module) sendExecution(w http.ResponseWriter, r *http.Request, auditID i
 		return
 	}
 
+	replyTo := originAddress
+	if alias, _, ok := strings.Cut(originAddress, "/"); ok && len(replyTo) > maxReplyTo {
+		replyTo = alias + "/" + dreq.From.Address // the ref
+	}
+
 	// Under stopCtx, not the request's: a caller that leaves must not turn a
 	// delivery into an unrecorded one. Send may outlive its ctx, so it runs on
 	// its own goroutine and nothing joins it.
@@ -138,12 +149,12 @@ func (m *Module) sendExecution(w http.ResponseWriter, r *http.Request, auditID i
 			return
 		}
 		res, err := ep.Send(sendCtx, executionID, execpeers.PeerSend{
-			FromName: originAddress, ReplyTo: originAddress, FromMode: answer.EffectiveMode, MsgID: dreq.MsgID, Text: dreq.Text,
+			FromName: originAddress, ReplyTo: replyTo, FromMode: answer.EffectiveMode, MsgID: dreq.MsgID, Text: dreq.Text,
 		})
 		done <- mailboxOutcome{res, err}
 	}()
 
-	wait := time.NewTimer(m.mailboxWait)
+	wait := time.NewTimer(min(m.mailboxWait, ipeers.SenderWorstCase-time.Since(started)))
 	defer wait.Stop()
 	v := mailboxVerdict{status: http.StatusOK, result: ipeers.ResultDeliveryUncertain, text: mailboxPending}
 	pending := false
@@ -157,10 +168,11 @@ func (m *Module) sendExecution(w http.ResponseWriter, r *http.Request, auditID i
 	case <-sendCtx.Done():
 		pending = true
 	}
-	m.recordMailbox(auditID, answer.EffectiveMode, v)
-	if pending { // only now: the final outcome must be written after the pending one
+	if pending { // recorded first, and without a mode: the final outcome is written over it
+		m.recordMailbox(auditID, "", v)
 		m.followMailbox(sendCtx, cancel, done, auditID, dreq.MsgID, answer.EffectiveMode)
 	} else {
+		m.recordMailbox(auditID, answer.EffectiveMode, v)
 		cancel()
 	}
 	if v.status != http.StatusOK {
@@ -175,10 +187,25 @@ func (m *Module) sendExecution(w http.ResponseWriter, r *http.Request, auditID i
 // answered. It ends with the module: a delivery still open then stays
 // delivery_uncertain in the audit.
 func (m *Module) followMailbox(ctx context.Context, cancel context.CancelFunc, done <-chan mailboxOutcome, auditID int64, msgID, mode string) {
+	record := func(out mailboxOutcome) {
+		v := out.verdict()
+		m.recordMailbox(auditID, mode, v)
+		m.logf("peers: send %s: the mailbox answered after its sender was: %s", msgID, v.result)
+	}
+	// An outcome that is already there counts, also when the wait is over.
+	last := func() {
+		select {
+		case out := <-done:
+			record(out)
+		default:
+			m.logf("peers: send %s: stopped waiting for the mailbox", msgID)
+		}
+	}
 	// Admission and Stop's close share a lock, as for the notice workers.
 	m.noticeMu.Lock()
 	if m.noticeClosed {
 		m.noticeMu.Unlock()
+		last()
 		cancel()
 		return
 	}
@@ -189,11 +216,9 @@ func (m *Module) followMailbox(ctx context.Context, cancel context.CancelFunc, d
 		defer cancel()
 		select {
 		case out := <-done:
-			v := out.verdict()
-			m.recordMailbox(auditID, mode, v)
-			m.logf("peers: send %s: the mailbox answered after its sender was: %s", msgID, v.result)
+			record(out)
 		case <-ctx.Done():
-			m.logf("peers: send %s: stopped waiting for the mailbox: %v", msgID, ctx.Err())
+			last()
 		}
 	}()
 }
