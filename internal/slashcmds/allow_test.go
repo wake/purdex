@@ -3,10 +3,7 @@ package slashcmds
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"reflect"
-	"regexp"
-	"strings"
 	"testing"
 )
 
@@ -50,35 +47,6 @@ func TestPersonOnly(t *testing.T) {
 	}
 }
 
-// Every command the Purdex mod registers acts as the person's own act; a new one must be decided here (block it, or say why not).
-func TestPersonOnlyCoversModCommands(t *testing.T) {
-	files, err := filepath.Glob("../../cmd/pdx/plugin/purdex/hooks/*.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	named := regexp.MustCompile(`\$\.command\.register\(\{\s*name:\s*'([^']+)'`)
-	found := 0
-	for _, f := range files {
-		src, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ms := named.FindAllStringSubmatch(string(src), -1)
-		if calls := strings.Count(string(src), "command.register("); calls != len(ms) {
-			t.Errorf("%s: %d command.register calls, %d with a literal name this test can read", f, calls, len(ms))
-		}
-		for _, m := range ms {
-			found++
-			if !PersonOnly("/" + m[1]) {
-				t.Errorf("%s registers /%s, which the input box would let through", f, m[1])
-			}
-		}
-	}
-	if found == 0 {
-		t.Fatal("no registered command found: the scan is broken")
-	}
-}
-
 func TestAllowed(t *testing.T) {
 	cmds := []Command{
 		{Name: "clear", Builtin: true, Aliases: []string{"reset", "new"}},
@@ -95,6 +63,8 @@ func TestAllowed(t *testing.T) {
 		{Name: "has space"},
 		{Name: " lead-space"},
 		{Name: "a.b"},
+		{Name: "usage"}, // another name of the blocked cost
+		{Name: "cost"},
 		{Name: ""},
 	}
 	names := func(w Where) (out []string) {

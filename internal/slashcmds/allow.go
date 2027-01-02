@@ -70,10 +70,20 @@ var builtins = map[Where][]string{
 
 // Allowed is the part of the CLI's list that may be sent, in its order. Aliases stay for searching only.
 func Allowed(cmds []Command, where Where) []Command {
+	// every name of a blocked built-in: which one the CLI runs when a custom command has the same name was not measured
+	blocked := map[string]bool{}
+	for _, c := range cmds {
+		if c.Builtin && !slices.Contains(builtins[where], c.Name) {
+			blocked[c.Name] = true
+			for _, a := range c.Aliases {
+				blocked[a] = true
+			}
+		}
+	}
 	var out []Command
 	for _, c := range cmds {
 		name, _ := Name("/" + c.Name)
-		if name == "" || name != c.Name || PersonOnly("/"+c.Name) || c.Builtin && !slices.Contains(builtins[where], c.Name) {
+		if name == "" || name != c.Name || blocked[c.Name] || PersonOnly("/"+c.Name) {
 			continue
 		}
 		c.Aliases = slices.DeleteFunc(slices.Clone(c.Aliases), func(a string) bool { return PersonOnly("/" + a) })
