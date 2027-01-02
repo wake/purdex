@@ -1,0 +1,93 @@
+# `pdx test` 不把秘密環境變數帶進測試行程（#4683）
+
+## 起因與目標
+
+一條測試失敗時印出測試行程的整份環境，裡面有送出者的權杖，於是寫進了 log、工作紀錄與對話。
+目標：`pdx test` 起的測試行程拿不到送出者環境裡的秘密，測試再怎麼印也印不出來。
+
+**防的是意外印出，不是惡意程式**：快車道的指令以送出者的帳號、在送出者的工作樹、用真的 `HOME` 執行，本來就讀得到那個帳號的檔案。隔離不在這張的範圍。
+
+## 現況
+
+### 環境從哪裡來
+
+| 路徑 | 測試行程的環境 | 依據 |
+|---|---|---|
+| 本機快車道（`local` 的 task、`--adhoc`） | **送出者的整份環境**，只把 task 的 `NAME=value` 蓋上去 | `cmd/pdx/test_cmd.go:46` → `internal/wwd/testcmd/run.go:174`、`adhoc.go:56` → `internal/wwd/fastlane/fastlane.go:156`、`:407`（`withTaskEnv`）→ `direct.go:89` |
+| 本機排隊 | wwd 行程的環境，經**放行清單** | `cmd/wwd/worker.go:215` → `internal/wwd/worker/jobexec/jobexec.go:293` → `internal/wwd/run/env.go:59`（`buildEnv`） |
+| 遠端 worker | 同上，是那台主機的 wwd 的環境；送件內容沒有環境欄位 | 同上；`internal/wwd/wire/jobs.go:133`（`JobSubmission`） |
+
+`buildEnv` 只給 `PATH`、`TERM`、`USER`、`LOGNAME`、指到工作區裡的 `HOME`／`TMPDIR`／`XDG_*`、工作標記、兩個 `PDX_*` 目錄，加上 task 的 `env` 列出的名字。所以**只有本機快車道有這個問題**，它的程式在 `pdx` 執行檔裡，例行出版就會更新，不必動 wwd 伺服端。
+
+wwd 下載 Go 模組與問工具版本時用自己的整份環境（`deps_gomod.go:48`、`deps.go:299`）。那是 wwd 自己的子行程，不是測試行程，不在範圍。
+
+### `.wwd/tasks.toml` 的 `env`
+
+已經可以宣告（`internal/wwd/manifest/manifest.go:101`）：`"NAME"` 是放行，`"NAME=value"` 是固定值。快車道目前忽略 `"NAME"`，因為本來就全帶。
+
+本 repo 沒有任何 task 宣告 `env`，也沒有 task 需要秘密變數。另外查了本機用快車道的其他 repo（只查程式裡的變數名稱）：沒有找到測試需要送出者的秘密；其中一個 repo 有一支測試檔提到一個密碼變數，實作時由 lead 轉告該 repo 確認即可，需要的話在它的 `env` 列名字。
+
+### 測試輸出落在哪裡
+
+| 位置 | 內容 | 依據 |
+|---|---|---|
+| `local-runs/<run>/log`、`stdout`、`report.json`、`junit.xml` | 完整輸出與測試報告（每檔有上限） | `cmd/pdx/test_cmd.go:51`、`fastlane.go` 的 `OpenCapture` |
+| wwd 的工作 log | 上傳的 log，最多最後 8 MiB | `internal/wwd/localrec/localrec.go`（`maxLog`、`PutLog`）、`internal/wwd/queue/log.go:222` |
+| `jobs.result` | 摘要：失敗訊息每則 2000 bytes、最多 50 則，加上末幾行 | `internal/wwd/summary/summary.go:25`、`:142`；`internal/wwd/queue/claim.go:202` |
+| 送出者的對話 | 報告裡的摘要；`--adhoc` 是即時全文，`--adhoc --json` 是末段 | `internal/wwd/testcmd/fastrun.go` |
+
+## 決定
+
+### 1. 用名稱判斷濾掉，不用放行清單
+
+| | 濾掉像秘密的 | 放行清單 |
+|---|---|---|
+| 會弄壞 | 名字像秘密但不是的變數（例如 `*_KEY_ID`） | 沒列到的一切：`GOFLAGS`、`GOPATH`、`PLAYWRIGHT_BROWSERS_PATH`、proxy、各 repo 的工具設定，以及寫在指令前面的 `UPDATE_GOLDEN=1`、`WWD_MSERV_E2E=1` |
+| 會漏掉 | 名字看不出來的秘密 | 幾乎沒有 |
+| 弄壞時看得出來嗎 | 測試失敗，報告會列出沒帶的名字 | **常常看不出來**：靠變數開啟的測試會直接 skip，結果是綠的 |
+
+建議濾掉像秘密的。快車道存在的理由就是用送出者現成的工具設定；放行清單要替每個 repo、每種 `--adhoc` 指令維護，漏列時給的是假綠。殘餘風險是名字看不出來的秘密，寫在文件裡。
+
+要乾淨環境的工作本來就有佇列可用，那條路徑已經是放行清單。
+
+規則（不分大小寫；任一成立就不帶）：
+
+1. 名稱含 `TOKEN`、`SECRET`、`PASSWORD`、`PASSWD`、`PASSPHRASE`、`CREDENTIAL`、`APIKEY`、`COOKIE`、`BEARER`、`SSHPASS`。
+2. 以 `_` 切開後有一段是 `KEY`、`KEYS`、`PASS`、`PWD`、`PAT`、`AUTH`。例外：`PWD` 本身（目前目錄）與 `SSH_AUTH_SOCK`（socket 路徑，拉私有模組要用）。用整段比對，`GIT_AUTHOR_NAME`、`GIT_ASKPASS`、`OLDPWD` 才不會誤中；`internal/redact` 現有的 `namesSecret` 是含字比對，`auth` 會中 `GIT_AUTHOR_*`，不能直接用。
+3. `GIT_CONFIG_COUNT`、`GIT_CONFIG_KEY_<n>`、`GIT_CONFIG_VALUE_<n>`、`GIT_CONFIG_PARAMETERS` 整組不帶：值可以是 `http.extraHeader`，而且只拿掉其中一個會讓 git 直接報錯。
+4. 值是帶帳密的網址：`scheme://user:pass@…`，或 `http(s)://…@…`（例如 `DATABASE_URL`、`HTTPS_PROXY`）。
+
+不拿 `redact.String` 判斷值：它把 32 個以上的英數混合字串都當秘密，會誤中 macOS 的 `TMPDIR` 這類路徑。
+
+### 2. 在本機執行端濾
+
+放在 `fastlane` 組環境的那一處（`withTaskEnv`）。task 與 `--adhoc`、有沒有登記到 wwd 都經過它，而且 task 的 `env` 就在手上。`pdx` 自己仍保有完整環境（找 session、跑 git）。wwd 伺服端不動。
+
+### 3. 放行：task 的 `env` 列名字
+
+- `"NAME"`：快車道照送出者的值帶入，和佇列同一個意思。manifest 不加新鍵，舊版 wwd 照樣讀得懂。
+- `"NAME=value"`：固定值，照舊，不受過濾。
+- `--adhoc` 沒有宣告，所以沒有放行方式；需要就加一個 task。
+- 放行的變數不遮：列出來就是接受它可能被印出。文件要寫明這一點。
+
+失敗時，報告的 `notes` 列出這次沒帶的變數**名稱**（不列值），並說明用 `env` 放行。成功時不列。
+
+### 4. 不做第二層遮罩
+
+同意 lead 的看法。送出者的值進不了測試行程，落地前再遮同一批值，只多擋「測試自己從檔案讀到同一個秘密」，代價是要把秘密的值留在記憶體裡，改寫 log、stdout、報告檔與即時輸出四條路，還要處理值被切在兩次寫入之間的情況。
+
+### 5. 不加 arch-guard 規則，直接修剩下的兩處
+
+`_test.go` 提到環境的有 109 行。逐一看過會印出環境的斷言，多數印的是測試自己寫的假環境或 `buildEnv` 的結果。失敗時會印出**繼承來的**環境的有：
+
+- `internal/module/git/gh_test.go:92`、`:95`：已由 PR #4684 處理。
+- `internal/tmux/claude_env_test.go:105`、`:134`：失敗時印 `tmux show-environment -g`，那個測試用的 server 是帶著 `os.Environ()` 起的。這張一起修，只報變數名稱。
+
+規則抓不到這種事：上面每一處都不是把 `os.Environ()` 直接放進斷言，而是經過子行程的檔案或 tmux 的輸出。看語法的規則一處也不會紅，卻會讓人以為有防守。
+
+## 殘餘
+
+- 名字與值都看不出來的秘密仍會帶入。
+- 測試自己讀到的秘密（設定檔、鑰匙圈、另起 login shell）不在範圍。
+- 已經寫下的紀錄與權杖輪替由使用者決定，這張不碰。
+- 各台要換上新版 `pdx` 才生效。
