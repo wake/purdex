@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"syscall"
 	"time"
 
@@ -205,4 +206,19 @@ func (r *responseReader) line(line []byte) {
 			Overflow: m.Overflow != nil && m.Overflow != false})
 	}
 	r.settle(a, nil)
+}
+
+// IsQueryArgv reports a command line that ends in exactly the fixed arguments of a query. Empty words are dropped from
+// both sides first: darwin's process reader loses them (it splits the joined line on white space, which also splits an
+// executable path with spaces, hence only the end is compared).
+func IsQueryArgv(argv []string) bool {
+	got := nonEmpty(argv)
+	return slices.ContainsFunc([]string{SourcesUser, ""}, func(sources string) bool {
+		want := nonEmpty(Args(sources))
+		return len(got) >= len(want) && slices.Equal(got[len(got)-len(want):], want)
+	})
+}
+
+func nonEmpty(words []string) []string {
+	return slices.DeleteFunc(slices.Clone(words), func(w string) bool { return w == "" })
 }
