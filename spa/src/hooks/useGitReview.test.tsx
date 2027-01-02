@@ -271,17 +271,47 @@ describe('a Gitea host', () => {
     expect(calls()).toBe(2)
   })
 
-  it('is forgotten with the key', async () => {
+  it('is remembered for the repository, past an unmount and in another pane', async () => {
+    serves(() => gitea())
+    const first = mount()
+    await settle()
+    fails()
+    first.rerender({ visible: true, status: moved('2') }) // drops the answer
+    await settle()
+    first.unmount()
+    const again = mount({ status: moved('2') }, changesKey('p2', 'h\0s'))
+    await settle()
+    expect(calls()).toBe(3)
+    again.rerender({ visible: true, status: moved('3') })
+    await settle()
+    expect(calls()).toBe(3)
+  })
+
+  it('says nothing about another repository', async () => {
     serves(() => gitea())
     const { rerender } = mount()
     await settle()
     fails()
-    const key = changesKey('p2', 'h\0s')
-    rerender({ visible: true, status: S1, key })
+    const other = (rev: string): GitStatus => ({ ...status(rev), root: '/other' })
+    rerender({ visible: true, status: other('2') })
     await settle()
-    rerender({ visible: true, status: status('2'), key })
+    rerender({ visible: true, status: other('3') })
     await settle()
     expect(calls()).toBe(3)
+  })
+
+  it('coming back to the front uses up a press from before', async () => {
+    serves(() => gitea())
+    const { result, rerender } = mount()
+    await settle()
+    result.current()
+    rerender({ visible: false, status: S1 })
+    rerender({ visible: true, status: S1 })
+    await settle()
+    expect(calls()).toBe(2)
+    rerender({ visible: true, status: status('2') })
+    await settle()
+    expect(calls()).toBe(2)
   })
 
   it('a press waits for a list that arrives: a failed one leaves the status as it was', async () => {

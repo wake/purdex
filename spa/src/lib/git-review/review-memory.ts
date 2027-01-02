@@ -33,6 +33,9 @@ const inflight = new Map<string, AbortController>()
 /** The same for the feedback request. */
 const feedbackInflight = new Map<string, AbortController>()
 
+/** The provider last seen for a host's repo root, whatever branch, pane or later failure: it decides how often to ask. */
+const providers = new Map<string, string>()
+
 function put(key: string, s: ReviewState): void {
   states.set(key, s)
   listeners.get(key)?.forEach((fn) => fn())
@@ -41,6 +44,7 @@ function put(key: string, s: ReviewState): void {
 /** The place of a status: what `ReviewState.at` holds. */
 export const reviewPlace = (s: { root: string; branch: string }): string => `${s.root}\0${s.branch}`
 
+export const knownProvider = (hostId: string, root: string): string | undefined => providers.get(`${hostId}\0${root}`)
 export const readReview = (key: string): ReviewState | undefined => states.get(key)
 export const reviewBusy = (key: string): boolean => inflight.has(key)
 
@@ -57,6 +61,7 @@ export function refreshReview(key: string, hostId: string, sessionId: string, at
     (review) => {
       if (inflight.get(key) !== ac) return
       inflight.delete(key)
+      providers.set(`${hostId}\0${at.split('\0')[0]}`, review.provider)
       const cur = states.get(key)
       put(key, { ...(cur?.at === at ? cur : {}), at, review, error: undefined, loading: false })
     },
@@ -132,7 +137,7 @@ function forgetWhere(match: (key: string) => boolean): void {
 /** Every conversation of the pane except `keep` (the one it shows now). */
 export const forgetReviewOfPane = (paneId: string, keep?: string): void => forgetWhere((k) => k.startsWith(`${paneId}\0`) && k !== keep)
 
-export const clearAllReviews = (): void => forgetWhere(() => true)
+export const clearAllReviews = (): void => { providers.clear(); forgetWhere(() => true) }
 
 function subscribe(key: string, fn: () => void): () => void {
   let set = listeners.get(key)

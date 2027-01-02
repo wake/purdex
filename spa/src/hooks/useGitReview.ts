@@ -4,7 +4,7 @@
 // A Gitea server is asked less: not for a new status of the same place and not on a timer, only after the returned
 // function was called (the refresh button), for the next new status.
 import { useCallback, useEffect, useRef } from 'react'
-import { cancelReview, refreshReview, reviewPlace, useReview } from '../lib/git-review/review-memory'
+import { cancelReview, knownProvider, refreshReview, reviewPlace, useReview } from '../lib/git-review/review-memory'
 import type { GitStatus } from '../lib/git-review/api'
 import { selectGitReviewV1, useNexHostStore } from '../stores/useNexHostStore'
 
@@ -24,7 +24,7 @@ export function useGitReview({ key, hostId, sessionId, visible, status }: Args):
   const supported = useNexHostStore(selectGitReviewV1(hostId))
   const state = useReview(key)
   const pending = (state?.review?.checks?.pending ?? 0) > 0
-  const prev = useRef<{ key: string; supported: boolean; visible: boolean; status: GitStatus | undefined; place?: string; provider?: string } | null>(null)
+  const prev = useRef<{ key: string; supported: boolean; visible: boolean; status: GitStatus | undefined; place?: string } | null>(null)
   // a ref, not state: a press on its own must not run the effect (it would restart the timer)
   const pressed = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -35,17 +35,15 @@ export function useGitReview({ key, hostId, sessionId, visible, status }: Args):
     const front = !p || !p.supported || !p.visible
     // no status while in front is the range being switched: the place stays. Coming to the front without one forgets it.
     const place = status ? reviewPlace(status) : front ? undefined : p.place
-    // a failure for another place drops the answer, so the provider is kept here too
-    const provider = state?.review?.provider ?? p?.provider
-    prev.current = { key, supported, visible, status, place, provider }
+    prev.current = { key, supported, visible, status, place }
     clear()
     if (!supported || !visible) { cancelReview(key); return }
     if (!status) return
     const ask = () => refreshReview(key, hostId, sessionId, reviewPlace(status))
-    const gitea = provider === 'gitea'
+    const gitea = knownProvider(hostId, status.root) === 'gitea'
     const fresh = p?.status !== status
     const wanted = !gitea || pressed.current || p?.place !== place
-    if (fresh) pressed.current = false
+    if (fresh || front) pressed.current = false
     if (front || (fresh && wanted)) { ask(); return }
     // `state` is a dependency: every answer and every failure re-arms the timer (a failed poll keeps the old answer, so it is tried
     // again a minute later); none is armed while a request is on its way
