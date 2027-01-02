@@ -17,9 +17,9 @@ export function addressName(address: string): string {
   return address.slice(address.lastIndexOf('/') + 1)
 }
 
-/** The persona code a virtual name ends in: the suffix after the last `-`. */
+/** The persona code a virtual name ends in: the suffix after the last `-`. An address may carry its ref: `<host>/<name> [<ref>]`. */
 function codeOf(address: string): string {
-  const name = addressName(address)
+  const name = addressName(address).replace(/ \[[0-9a-z]{6}\]$/, '')
   return name.slice(name.lastIndexOf('-') + 1)
 }
 

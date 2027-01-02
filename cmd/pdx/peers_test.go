@@ -1757,7 +1757,7 @@ func TestDisplayAddress_BracketRule(t *testing.T) {
 	}
 }
 
-// TestDisplayAddressAndMsgCandidateLineAgree is the reason addressWithRef
+// TestDisplayAddressAndMsgCandidateLineAgree is the reason AddressWithRef
 // exists as a shared function instead of a rule written twice. `pdx peers`
 // shows an address and `pdx msg` refuses with one; if the two rendered the
 // same (address, ref) differently, the string the operator copies out of a

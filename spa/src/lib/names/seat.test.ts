@@ -20,6 +20,7 @@ describe('seatOf', () => {
     usePersonaStore.setState({ byHost: { h1: { status: 'ready', collection: c } } })
     expect(seatOf('mlab/purdex-1f-hiro')).toEqual({ code: 'hiro', name: 'Hiro', avatar: 'data:image/png;base64,AA==' })
     expect(seatOf('purdex-1f-hiro')?.code).toBe('hiro')
+    expect(seatOf('mlab/purdex-1f-hiro [q34psn]')?.code).toBe('hiro') // a worker's message names it with its ref
   })
 
   it('still resolves a retired persona (L5)', () => {
