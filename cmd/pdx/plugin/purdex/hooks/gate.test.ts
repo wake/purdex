@@ -388,6 +388,7 @@ const EXPORT_NOT_COUNTED = [
   'export X=1; true | cat; go test ./x',
   'true && export X=1\ngo test ./x',
   'export X=1 >f; go test ./x',
+  'export >f X=1; go test ./x',
   'export X=1 2>&1 && go test ./x',
   'if false\nthen\n  export X=1\nfi\ngo test ./x',
   '{ export X=1; }; go test ./x',
