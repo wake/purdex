@@ -85,6 +85,8 @@ type Module struct {
 
 	slash slashcmds.Cache // command lists (slash_commands.go)
 
+	loads *loadWriter // nil: loads are not measured (load_stats.go)
+
 	// typed submit (K-1a-2)
 	td             *typedDeps   // nil: the daemon's services; tests inject
 	tune           typedTuning  // zero: the spec's timings

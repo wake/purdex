@@ -85,6 +85,8 @@ type wsConn struct {
 	caps capsKey
 	// the stage ledger's seq this connection has been told about (the snapshot or a resume's whole ledger sets it; a frame moves it)
 	stagesSeq uint64
+	// the measurement of the first frames; nil afterwards (only the handler's goroutine touches it)
+	first *readTrace
 }
 
 // capsKey is the part of the capability table that moves while a conversation is open: whether a mod can take a prompt.
@@ -243,6 +245,7 @@ func (c *wsConn) shutdown() {
 // handleWS answers GET /ws/conversations/{provider}/{session_id}?after=<cursor>&turns=N. Everything that can fail with
 // a plain status (validation, the cache pin, a transcript that is not there) happens before the upgrade.
 func (m *Module) handleWS(w http.ResponseWriter, r *http.Request) {
+	began := time.Now()
 	p, ok := m.provider(r.PathValue("provider"))
 	if !ok {
 		writeError(w, http.StatusNotFound, "provider_unsupported")
@@ -282,7 +285,10 @@ func (m *Module) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release() // every path below, the upgrade failing included
 
-	if err := entry.Exclusive(r.Context(), func() error { return m.refresh(r.Context(), p, entry, sid) }); err != nil {
+	trace := m.traceRead(began, p, sid, "stream", entry)
+	defer trace.finish(r.Context()) // the returns before the connection is set up; after it, its own context is used below
+
+	if err := trace.exclusive(r.Context(), entry, func() error { return m.refreshTraced(r.Context(), p, entry, sid, trace) }); err != nil {
 		m.writeRefreshError(w, r, err)
 		return
 	}
@@ -312,12 +318,20 @@ func (m *Module) handleWS(w http.ResponseWriter, r *http.Request) {
 	open, err := m.joinApprovals(p, c)
 	if err != nil { // no empty snapshot: the client reconnects
 		log.Printf("[conversation] approvals subscription: %v", err)
+		trace.finish(ctx)
 		return
 	}
 
 	// c.caps stays empty until a snapshot goes out: a resume from a cursor carries no table and what changed while the client was
 	// away is unknown, so the first tick pushes the current one
-	if !c.sendFirst(hasAfter, afterEpoch, afterRev) {
+	c.first = trace
+	sent := c.sendFirst(hasAfter, afterEpoch, afterRev)
+	c.first = nil
+	if sent {
+		trace.succeeded()
+	}
+	trace.finish(ctx)
+	if !sent {
 		return
 	}
 	c.sendApprovals(open)
@@ -343,7 +357,7 @@ func (c *wsConn) sendSnapshot() bool {
 	caps := capsOf(c) // the table the snapshot says is also the baseline a later change is compared with
 	c.caps = capsKeyOf(caps)
 	seq := c.m.ledger(c.p).seqOf(c.sid) // read before the snapshot reads the stages: a change in between is sent again, never lost
-	body, cursor, _, code := c.m.snapshotBody(c.p, c.entry, c.sid, c.hostID, caps, c.turns, -1, "", false, false)
+	body, cursor, _, code := c.m.snapshotBody(c.p, c.entry, c.sid, c.hostID, caps, c.turns, -1, "", false, false, c.first)
 	if code != "" {
 		log.Printf("[conversation] snapshot frame: %s", code)
 		return false

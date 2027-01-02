@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"time"
 
 	"github.com/wake/purdex/internal/convfeed"
 	"github.com/wake/purdex/internal/convmodel"
@@ -128,6 +129,7 @@ func intParam(w http.ResponseWriter, r *http.Request, name, errCode string, def,
 // handleSnapshot answers GET /api/conversations/{provider}/{session_id}?turns=N&before=I. Every validation happens
 // before the cache is touched (and so before any file is opened).
 func (m *Module) handleSnapshot(w http.ResponseWriter, r *http.Request) {
+	began := time.Now()
 	p, ok := m.provider(r.PathValue("provider"))
 	if !ok {
 		writeError(w, http.StatusNotFound, "provider_unsupported")
@@ -183,7 +185,19 @@ func (m *Module) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
-	if err := entry.Exclusive(r.Context(), func() error { return m.refresh(r.Context(), p, entry, sid) }); err != nil {
+	kind := "newest"
+	switch {
+	case q.Has("after"):
+		kind = "resume"
+	case q.Has("around"):
+		kind = "around"
+	case before >= 0:
+		kind = "older"
+	}
+	trace := m.traceRead(began, p, sid, kind, entry)
+	defer trace.finish(r.Context()) // every failing path; the answers below finish before they are written
+
+	if err := trace.exclusive(r.Context(), entry, func() error { return m.refreshTraced(r.Context(), p, entry, sid, trace) }); err != nil {
 		m.writeRefreshError(w, r, err)
 		return
 	}
@@ -194,17 +208,21 @@ func (m *Module) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 		inc := entry.Increment(afterEpoch, afterRev)
 		if !inc.Stale {
 			if body, ok := m.encodeIncrement(m.echoEntry(p, entry), inc, sid, hostID, 0); ok {
+				trace.succeeded()
+				trace.finish(r.Context())
 				writeJSON(w, http.StatusOK, body)
 				return
 			}
 		}
 		reset = true // a cursor of another epoch, or a catch-up too big for one answer: a fresh snapshot instead
 	}
-	body, _, status, code := m.snapshotBody(p, entry, sid, hostID, capsForEntry(p, sid, entry), turns, before, around, q.Has("around"), reset)
+	body, _, status, code := m.snapshotBody(p, entry, sid, hostID, capsForEntry(p, sid, entry), turns, before, around, q.Has("around"), reset, trace)
 	if code != "" {
 		writeError(w, status, code)
 		return
 	}
+	trace.succeeded()
+	trace.finish(r.Context())
 	writeJSON(w, http.StatusOK, body)
 }
 
@@ -232,7 +250,7 @@ func (m *Module) hostID() string {
 
 // snapshotBody builds the snapshot answer (the same body for HTTP and for a WebSocket's snapshot frame): the window
 // under the 4 MiB cap, the header and the cursor of one instant. On failure it returns the HTTP status and error code.
-func (m *Module) snapshotBody(p provider, entry *convfeed.Entry, sid, hostID string, caps *convmodel.Capabilities, turns, before int, around string, hasAround, reset bool) (body []byte, cursor string, status int, code string) {
+func (m *Module) snapshotBody(p provider, entry *convfeed.Entry, sid, hostID string, caps *convmodel.Capabilities, turns, before int, around string, hasAround, reset bool, trace *readTrace) (body []byte, cursor string, status int, code string) {
 	m.observe(p, sid, entry)
 	stages, _ := m.ledger(p).snapshot(sid, m.tuning().now())
 	// paired before the entry is locked for the view (UserMessages takes the same lock); it sizes the window budget
@@ -264,13 +282,16 @@ func (m *Module) snapshotBody(p provider, entry *convfeed.Entry, sid, hostID str
 	var view convfeed.View
 	if hasAround {
 		var found, shown bool
-		if view, found, shown = entry.ViewAround(turns, around, envelope, enc); !found {
+		view, found, shown = entry.ViewAround(turns, around, envelope, enc)
+		trace.view(view.Waited, view.TotalTurns)
+		if !found {
 			return nil, "", http.StatusNotFound, "item_not_found"
 		} else if !shown && !view.OverBudget {
 			return nil, "", http.StatusUnprocessableEntity, "item_not_shown" // its turn is over the cap and the item was dropped
 		}
 	} else {
 		view = entry.View(turns, before, envelope, enc)
+		trace.view(view.Waited, view.TotalTurns)
 	}
 	if view.OverBudget {
 		return nil, "", http.StatusInternalServerError, "too_large"
@@ -356,20 +377,38 @@ func (m *Module) refresh(ctx context.Context, p provider, entry *convfeed.Entry,
 
 // refreshPath is refresh that also returns the transcript path of the last resolution that was read.
 func (m *Module) refreshPath(ctx context.Context, p provider, entry *convfeed.Entry, sid string) (string, error) {
+	return m.refreshRetried(ctx, p, entry, sid, nil)
+}
+
+// refreshTraced is refresh for the reads that are measured.
+func (m *Module) refreshTraced(ctx context.Context, p provider, entry *convfeed.Entry, sid string, trace *readTrace) error {
+	_, err := m.refreshRetried(ctx, p, entry, sid, trace)
+	return err
+}
+
+func (m *Module) refreshRetried(ctx context.Context, p provider, entry *convfeed.Entry, sid string, trace *readTrace) (string, error) {
 	var (
 		path string
 		err  error
 	)
 	for attempt := 0; attempt < 2; attempt++ {
-		if path, err = m.refreshOnce(ctx, p, entry, sid); !errors.Is(err, convfeed.ErrFileChanged) {
+		if path, err = m.refreshOnce(ctx, p, entry, sid, trace); !errors.Is(err, convfeed.ErrFileChanged) {
 			return path, err
 		}
 	}
 	return path, err
 }
 
-func (m *Module) refreshOnce(ctx context.Context, p provider, entry *convfeed.Entry, sid string) (string, error) {
+func (m *Module) refreshOnce(ctx context.Context, p provider, entry *convfeed.Entry, sid string, trace *readTrace) (string, error) {
+	var asked time.Time
+	if trace != nil {
+		asked = time.Now()
+	}
 	src, err := p.resolve(ctx, sid)
+	if trace != nil {
+		trace.resolve += time.Since(asked)
+		src.Stats = &trace.stats
+	}
 	if err != nil {
 		if errors.Is(err, convfeed.ErrNotFound) || ctx.Err() != nil {
 			return "", err

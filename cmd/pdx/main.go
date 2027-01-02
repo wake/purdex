@@ -147,6 +147,7 @@ func main() {
 
 func runServe(args []string) *reexecPlan {
 	bootStart := time.Now() // monotonic; feeds the "startup: ready in" line
+	serveStarted = bootStart
 	// First of all, before this image starts any child of its own (#2137): collect what the previous image left.
 	reaped, survivors, listErr := reapInheritedChildren()
 	if listErr != nil {
@@ -445,6 +446,9 @@ func runServe(args []string) *reexecPlan {
 	return nil
 }
 
+// serveStarted is when this daemon image began serving; the conversation load measurement records uptime against it.
+var serveStarted time.Time
+
 func registerServeModules(c *core.Core, meta *store.MetaStore, agentEvents *store.AgentEventStore) error {
 	sessionMod := session.NewSessionModule(meta)
 	if meta != nil { // a nil store (tests) must stay a nil interface: no title is set then
@@ -506,6 +510,7 @@ func registerServeModules(c *core.Core, meta *store.MetaStore, agentEvents *stor
 	convMod := conversationmod.New()
 	if meta != nil {
 		convMod.WithIndex(meta.Conversations())
+		convMod.WithLoadStore(meta.ConversationLoads(), serveStarted)
 	}
 	c.AddModule(convMod)
 	c.AddModule(gitmod.New()) // what the conversation's agent changed: git status and worktrees of its directory
