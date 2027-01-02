@@ -1,13 +1,16 @@
-// #4635: with `sessions.named_owner.v1` every submit and take-back names the conversation; without it the bodies are byte for byte what they were.
+// #4635: every submit and take-back names the conversation, unless the daemon is KNOWN not to declare `sessions.named_owner.v1`: then the bodies
+// are byte for byte what they were.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { recallTyped, typedSendPort } from './send'
 import { terminalAdapter } from './terminal-adapter'
 import { useNexHostStore } from '../../stores/useNexHostStore'
+import { useHostStore } from '../../stores/useHostStore'
 import en from '../../locales/en.json'
 import zhTW from '../../locales/zh-TW.json'
 
 const fetchMock = vi.hoisted(() => vi.fn())
-vi.mock('../host-api', () => ({ pinnedHostFetch: fetchMock, agentUploadToPath: vi.fn() }))
+const infoMock = vi.hoisted(() => vi.fn())
+vi.mock('../host-api', () => ({ pinnedHostFetch: fetchMock, agentUploadToPath: vi.fn(), fetchInfo: infoMock }))
 
 const H = 'h', SID = '11111111-2222-4333-8444-555555555555', CAP = 'sessions.named_owner.v1'
 const T = { code: 'dev001', instance: 'g1' }
@@ -45,7 +48,33 @@ describe('a daemon that declares it', () => {
   })
 })
 
-describe.each([['does not declare it', ['sessions.submit_reset.v1']], ['has not been read yet', undefined]])('a daemon that %s', (_, list) => {
+describe.each([
+  ['has no record at all', () => caps()],
+  ['has a record with no capabilities read', () => useNexHostStore.setState({ byHost: { [H]: { phase: 'unavailable' } } } as never)],
+])('a host that %s (unknown)', (_, setUp) => {
+  beforeEach(setUp)
+
+  it('names the conversation: a plain submit, a pinned port and a take-back', async () => {
+    await port().submit('a', 'c1')
+    await port().pin!().submit('a', 'c2')
+    await adapter().takeBack!()
+    expect(bodies().map((b) => JSON.parse(b).expected_session_id)).toEqual([SID, SID, SID])
+  })
+})
+
+it('a later /api/info that fails does not make the next send unnamed (the real store)', async () => {
+  useHostStore.setState({ hosts: { [H]: { id: H, name: H, ip: '1.2.3.4', port: 7860, token: 't', order: 0 } }, hostOrder: [H], runtime: { [H]: { status: 'connected' } } } as never)
+  infoMock.mockResolvedValueOnce(new Response(JSON.stringify({ capabilities: [CAP] }))).mockRejectedValue(new TypeError('offline'))
+  await useNexHostStore.getState().ensure(H)
+  expect(useNexHostStore.getState().byHost[H].daemonCapabilities).toEqual([CAP])
+  await useNexHostStore.getState().invalidate(H)
+  expect(infoMock).toHaveBeenCalledTimes(2)
+  expect(useNexHostStore.getState().byHost[H].daemonCapabilities).toBeUndefined()
+  await port().submit('a', 'c1')
+  expect(JSON.parse(bodies()[0]).expected_session_id).toBe(SID)
+})
+
+describe.each([['declares other capabilities only', ['sessions.submit_reset.v1']], ['declares no capability', []]])('a daemon that %s', (_, list) => {
   beforeEach(() => caps(list))
   const plain = JSON.stringify({ text: 'a', client_msg_id: 'c1', expected_tmux_instance: 'g1' })
 
@@ -66,6 +95,7 @@ describe.each([['does not declare it', ['sessions.submit_reset.v1']], ['has not 
 })
 
 it('a capability that arrives after the port was made is read at the next submit', async () => {
+  caps([])
   const p = port(), pinned = p.pin!()
   await p.submit('a', 'c1')
   caps([CAP])
