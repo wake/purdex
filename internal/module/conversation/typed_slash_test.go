@@ -41,6 +41,7 @@ func newSlashTyped(t *testing.T) *slashTyped {
 	s.owner.Cwd, s.owner.ProcessStartTime = "/term", "start-1"
 	s.mod.core.Cfg.Nex.ClaudeBin = "/fake/claude"
 	s.mod.td.owners = tResolver{found: true, owner: s.owner}
+	s.panes.panes = []agent.PaneOwner{s.owner}
 	s.mod.slash.Query = func(context.Context, slashcmds.Options) (slashcmds.Answer, error) {
 		s.asked++
 		if s.onAsk != nil {
@@ -151,7 +152,7 @@ func TestTypedSlash_ARefusalLooksForTheIdAgain(t *testing.T) {
 	s := newSlashTyped(t)
 	elsewhere := s.owner
 	elsewhere.Cwd = "/elsewhere"
-	s.mod.td.owners = tResolver{found: true, owner: elsewhere}
+	s.mod.td.owners, s.panes.panes = tResolver{found: true, owner: elsewhere}, []agent.PaneOwner{elsewhere}
 	answer(t, s.submit("warm", "/context"), 200, "handed", "fill", "")
 	var other *httptest.ResponseRecorder
 	s.onAsk = func() {
@@ -182,8 +183,13 @@ func TestTypedSlash_TheOwnerMustBeTheSameRunInTheSameDirectory(t *testing.T) {
 			answer(t, s.submit("o1", "/context"), 409, "refused", "", "owner_changed")
 			s.untouched(t)
 
+			s.mod.td.owners = tResolver{found: true, owner: s.owner} // only the pane check sees it
+			s.panes.panes = []agent.PaneOwner{then}
+			answer(t, s.submit("o2", "/context"), 409, "refused", "", "owner_changed")
+			s.untouched(t)
+
 			s.mod.td.owners = &tFlip{first: s.owner, then: then}
-			answer(t, s.submit("o2", "hello"), 200, "handed", "fill", "")
+			answer(t, s.submit("o3", "hello"), 200, "handed", "fill", "")
 		})
 	}
 }
@@ -227,11 +233,27 @@ func TestTypedSlash_TheLightIsReadAgainBeforeTheEnter(t *testing.T) {
 	for after, want := range map[string]string{"running": "command_needs_idle", "waiting": "waiting", "!": "light_unavailable"} {
 		t.Run(after, func(t *testing.T) {
 			s := newSlashTyped(t)
-			s.light.seq = []string{"idle", after}
+			s.light.seq = []string{"idle", "idle", after}
 			answer(t, s.submit("e1", "/context"), 409, "refused", "", want)
 			assert.Zero(t, s.keys.n(), "no Enter")
 			assert.Equal(t, 1, s.fm.count(promptq.KindFill))
 			assert.Equal(t, 1, s.fm.count(promptq.KindClearIf), "the composer is cleared")
+		})
+	}
+}
+
+// A turn that starts while the pane is checked: nothing is filled, so a reset leaves the draft it would have replaced.
+func TestTypedSlash_IdleIsCheckedLastBeforeTheFill(t *testing.T) {
+	for _, route := range []string{"submit", "submit-reset"} {
+		t.Run(route, func(t *testing.T) {
+			s := newSlashTyped(t)
+			s.keys.onCheck = func() {
+				s.light.mu.Lock()
+				s.light.seq = []string{"running"}
+				s.light.mu.Unlock()
+			}
+			answer(t, s.on(route, "l2", resetReq{"text": "/context"}), 409, "refused", "", "command_needs_idle")
+			s.untouched(t)
 		})
 	}
 }

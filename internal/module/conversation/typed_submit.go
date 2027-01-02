@@ -146,30 +146,24 @@ func (m *Module) sessionSubmit(w http.ResponseWriter, r *http.Request, reset boo
 	if !ok {
 		return
 	}
-	if again.SessionID != owner.SessionID || again.TmuxPaneID != owner.TmuxPaneID ||
-		// the list that allowed a command was this run's, in this directory
-		slash && (again.FrameID != owner.FrameID || again.PID != owner.PID || again.ProcessStartTime != owner.ProcessStartTime || again.Cwd != owner.Cwd) {
+	if again.SessionID != owner.SessionID || again.TmuxPaneID != owner.TmuxPaneID {
 		refuse(w, http.StatusConflict, "owner_changed")
 		return
 	}
 	// This request is the one that sends: it owns the id's stages from here (an earlier request of the same id that gave up
 	// waiting for the locks, or is still waiting, can no longer overwrite them).
 	tok = m.stages.claim(owner.SessionID, in.ClientMsgID, text, tune.now())
-	if !m.paneIsUnique(w, r, td, again) {
+	confirmed, ok := m.paneIsUnique(w, r, td, again)
+	if !ok {
 		return
 	}
-	light := ""
-	if slash { // the owner lookup's light may be old: not proof of idle
-		light, _ = m.freshLight(again)
-	} else {
-		light = m.lightOf(again)
+	if slash && !(sameRun(owner, again) && sameRun(owner, confirmed)) { // the list that allowed the command was that run's
+		refuse(w, http.StatusConflict, "owner_changed")
+		return
 	}
+	light := m.lightOf(again)
 	if light == "waiting" {
 		refuse(w, http.StatusConflict, "waiting")
-		return
-	}
-	if slash && light != "idle" { // what a command does in a running turn was not measured
-		refuse(w, http.StatusConflict, "command_needs_idle")
 		return
 	}
 	// Only the mod can see the composer: keys mode would append to an unseen draft, and turn a command into a message.
@@ -205,6 +199,14 @@ func (m *Module) sessionSubmit(w http.ResponseWriter, r *http.Request, reset boo
 		}
 		refuse(w, http.StatusConflict, reason)
 		return
+	}
+	// What a command does in a running turn was not measured. Last before the fill (a reset replaces the draft), and read
+	// fresh: the owner lookup's light may be old.
+	if slash {
+		if st, _ := m.freshLight(again); st != "idle" {
+			refuse(w, http.StatusConflict, "command_needs_idle")
+			return
+		}
 	}
 	c := &typedCtx{stageTok: tok, td: td, id: in.ClientMsgID, text: text, expected: in.ExpectedTmuxInstance, tmuxID: info.TmuxID, owner: again, expect: in.ExpectedInput, reset: reset, slash: slash}
 	if reset || slash || td.q.HasOwner(again.SessionID) {
