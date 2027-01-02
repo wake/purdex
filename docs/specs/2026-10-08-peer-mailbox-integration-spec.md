@@ -88,7 +88,7 @@ CREATE INDEX IF NOT EXISTS peer_names_ref ON peer_names(ref);
 - **清單要完整**：Nexen 的 `List` 是分頁的，要走完所有頁（沿用 `conversations_http.go` 的完整遍歷與重複 cursor 防護）。中途失敗 ⇒ 這一輪不列任何執行體列，並標記 `executions_unavailable`；此時地址沒命中回 `not_ready`（503），不回 `peer_not_found`（比照 `lineage_unavailable`）。
 - `deliverable`：本機的信箱開著，**而且 `[nex.peer] delivery` 是 `native`** ⇒ true。信箱沒開 ⇒ false，reason `mailbox_disabled`；開著但不是 `native`（空字串是 Nexen 的預設 `prompt`，也算）⇒ false，reason `mailbox_not_native`。peer 訊息不可以包成 prompt 送，所以沒開原生通道時寧可不送；`pdx msg send` 回 409 `not_deliverable`，detail 說明原因。改了 `delivery` 要重啟 daemon 才生效。
   - 例外：開著 `native` 時，Nexen 對三種情況仍會包成 prompt（前一輪被中斷、內文含信封標籤、provider 不支援），由 Nexen 在起行程前決定，這裡擋不到。
-  - 回給**別台主機**的清單，執行體列一律 `deliverable:false`，reason `mailbox_local_only`（在本機也送不到的，保留本機的原因：`mailbox_disabled`、`mailbox_not_native`），直到跨主機投遞（§5）做完。
+  - 回給**別台主機**的清單，執行體列一律 `deliverable:false`，reason `mailbox_local_only`（信箱沒開時仍是 `mailbox_disabled`；不是 `native` 時也回 `mailbox_local_only`，因為對方就算等到 `native` 打開還是送不到），直到跨主機投遞（§5）做完。
   - 執行體列帶有執行中那一輪的收訊口，只有信箱可以寫它。別台主機送來的訊息與 team 通知（`findTarget`）、經 helper 的回覆（`findReplier`）遇到執行體列一律拒絕，不看 `deliverable`。
 - nex module 透過 service registry 提供這份清單與投遞入口；peers module 在請求時**選擇性**取用（nex 沒開就沒有執行體列，peers 照常運作），不加硬依賴。
 

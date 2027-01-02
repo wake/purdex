@@ -24,11 +24,10 @@ const notNativeHint = "a worker takes peer messages only over the native channel
 
 // peersForHost marks the executions undeliverable: another host cannot reach
 // their mailbox yet (peer mailbox spec §5), and the daemon there would
-// otherwise post to the running turn's process. A row that is undeliverable
-// here as well keeps its own reason.
+// otherwise post to the running turn's process.
 func peersForHost(rows []ipeers.PeerRecord) []ipeers.PeerRecord {
 	for i := range rows {
-		if r := &rows[i]; r.RowKind == ipeers.RowKindExecution && r.Deliverable {
+		if r := &rows[i]; r.RowKind == ipeers.RowKindExecution && r.Reason != ipeers.ReasonMailboxDisabled {
 			r.Deliverable, r.Reason = false, ipeers.ReasonMailboxLocalOnly
 		}
 	}
