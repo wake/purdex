@@ -27,8 +27,8 @@ codex 審過一輪（15 條，全部採納，2027-01-02）。這份寫 PR 1a、1
 - `Name(text) (name string, ok bool)`：先去掉開頭的空白（含 Unicode）與 ZWJ／ZWNJ，再套 `submit.go:68` 的 regex；`conversation` 改用它。
 - fixture 每筆 `{text, slash, name}`：路徑、換行、只有 `/`、中文、`/x:y`、全形空白、開頭空白、零寬字元夾在 `/` 前後與名稱中間、結尾反斜線、`!ls`、第二行才是指令。Go 與 `send-plan.test.ts` 都讀。兩邊結果不同就改 SPA 對齊 daemon。
 - `PersonOnly(text) bool`：取第一個空白前的字，去掉零寬字元，取最後一個 `:` 之後的部分，不分大小寫比對 `team`、`lead`、`relay`。**不依賴 `Name` 成功**，所以名稱裡夾了零寬字元也擋。
-- 守門測試：掃 `cmd/pdx/plugin/purdex/hooks/*.js` 的 `$.command.register({ name: '…'`，每一個名稱都要被擋；掃到 0 個也算紅。
-- `Allowed(cmds []Command, where Where) []Command`：`Where` 是 `Terminal`、`Worker`。內建走允許清單，非內建放行，`PersonOnly` 先擋。名稱不符 `Name` 規則的略過。別名照樣回傳，只供搜尋；是 `PersonOnly` 的別名拿掉。
+- 守門測試（放在 `cmd/pdx/plugin`，改外掛的 PR 才會跑到）：掃外掛 `hooks/*.js` 的 `$.command.register({ name: '…'`，每一個名稱都要被擋；掃到 0 個也算紅。
+- `Allowed(cmds []Command, where Where) []Command`：`Where` 是 `Terminal`、`Worker`。內建走允許清單，非內建放行，`PersonOnly` 先擋。名稱不符 `Name` 規則的略過。和被擋的內建指令同名（含它的別名）的自訂指令也略過：CLI 會執行哪一個沒有量過。別名照樣回傳，只供搜尋；是 `PersonOnly` 的別名拿掉。
 
 **T2　問清單** `internal/slashcmds/query.go`
 - `Query(ctx, Options{Bin, Cwd, Sources, Env}) (Answer, error)`。argv 由一個函式組：`-p --input-format stream-json --output-format stream-json --verbose --setting-sources <s> --strict-mcp-config --settings {"disableAllHooks":true} --tools ""`。`--settings` 直接給 JSON 字串（已用真的 CLI 確認：有回應、hook 沒有跑）。
