@@ -122,6 +122,7 @@ export class SendNowIntent {
     this.guesses.push(...fresh.flatMap((of) => claimsOf([of]).map((r) => ({ ...r, of }))))
     for (const e of fresh) {
       e.rush = 'wait'
+      this.batch.delete(e) // a new press: the retries used were another's
       if (e.state === 'undo') e.undoUntil = now
     }
     this.marks.push(...rows.map((r) => ({ ...r, rush: 'wait' as const })))

@@ -171,6 +171,29 @@ describe('send now on a row the App took for its own message', () => {
     expect(r.run).toHaveBeenCalledTimes(4)
   })
 
+  it('a message marked by a new press while the last request is out has the whole budget', async () => {
+    const r = await rig(ENTER + 300)
+    const busy = () => r.answer({ kind: 'refused', reason: 'busy' })
+    const queued = { entered_at: ENTER, queue_at: ENTER + 300 }
+    r.stage('queued', queued)
+    await r.press()
+    await busy()
+    await wait(1000)
+    await busy()
+    await wait(2000)
+    expect(r.run).toHaveBeenCalledTimes(3)
+    r.q.setStages({}) // the ledger lost it: the mark goes
+    await r.show([])
+    expect(r.q.entries()[0].rush).toBeUndefined()
+    r.stage('queued', queued)
+    await r.show(row(ENTER + 300))
+    await r.press()
+    await busy() // the first press's last retry, which the second one's message now waits for
+    for (const ms of [4000, 1000, 2000, 4000]) { await wait(ms); await busy() }
+    expect(r.run).toHaveBeenCalledTimes(7)
+    expect(r.q.takeSendNowNotice()).toEqual({ kind: 'refused', reason: 'busy' })
+  })
+
   it('tells the screen when the row takes the mark, the message still on its way', async () => {
     const r = await rig()
     await r.press()
