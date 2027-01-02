@@ -78,9 +78,12 @@ export class WindowManager {
 
     win.webContents.on('render-process-gone', (_event, details) => {
       console.error(`[WindowManager] renderer crashed: ${details.reason}`)
-      if (win.isDestroyed()) return
-      this.onPageGone?.(win)
-      this.loadSPA(win)
+      // Not inside the event: loading a page there takes the whole App down (Electron 41).
+      setImmediate(() => {
+        if (win.isDestroyed()) return
+        this.onPageGone?.(win)
+        this.loadSPA(win)
+      })
     })
     // Every way to reload, once it has worked: not raised by sub-frames, routing or a load that failed.
     win.webContents.on('did-navigate', () => this.onPageGone?.(win))

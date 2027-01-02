@@ -125,11 +125,24 @@ describe('WindowManager tells when the page of a window is gone', () => {
     return { calls, emit }
   }
 
-  it('a crash: first the word, then the reload, and only for that window', () => {
+  // Electron takes the whole App down when a page is loaded from inside this event.
+  it('a crash: nothing inside the event; then first the word, then the reload, and only for that window', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const { calls, emit } = setup()
     emit(0, 'render-process-gone')
+    expect(calls).toEqual([])
+    await new Promise(setImmediate)
     expect(calls).toEqual(['gone 0', 'load 0'])
+  })
+
+  it('a crash of a window that is closed before the reload: nothing', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { calls, emit } = setup()
+    const win = (BrowserWindow as never as { last: unknown }).last as { isDestroyed: () => boolean }
+    emit(1, 'render-process-gone')
+    win.isDestroyed = () => true
+    await new Promise(setImmediate)
+    expect(calls).toEqual([])
   })
 
   it('a reload: once the next document has taken over', () => {
