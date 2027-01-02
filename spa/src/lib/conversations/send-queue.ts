@@ -9,6 +9,7 @@
 // settled by the transcript or brought back to `sent` by the daemon's stage (`recover`), and otherwise stays 「可能已送出」 until the person decides.
 // One whose stage the daemon's ledger lost is judged from what the App holds instead (`setEvidence`, send-queue-lost.ts). What was sent with no outcome
 // known outlives a reload in the main process's memory (send-queue-main-memory.ts).
+// A port that `replays` (a worker's) is the exception: its `maybe` message is sent again under the SAME id.
 import { mayHaveRun, newClientMsgId, type SendNowOutcome, type SendOutcome, type SendPort } from './send'
 import { revokePreviewUrl } from './attachment-memory'
 import { adapterOf } from './deck-adapter'
@@ -210,7 +211,8 @@ export class SendQueue {
   }
 
   /**
-   * The person asks to send a `maybe` / `failed` entry again. It is a NEW message with a NEW client_msg_id: the daemon's
+   * The person asks to send a `maybe` / `failed` entry again. A `maybe` one on a port that `replays` is the SAME message again, under
+   * the same id (returned). Otherwise it is a NEW message with a NEW client_msg_id: the daemon's
    * ledger is in memory with a TTL, so the old id may be replayed (a cached `dropped`) or forgotten (a restart: the request
    * would run a second time under the old id). The old entry stays, marked superseded. The caller confirms first for a
    * `maybe` (it may have run). Returns the new id.
@@ -220,6 +222,13 @@ export class SendQueue {
     const e = this.list[i]
     if (!e || (e.state !== 'maybe' && e.state !== 'failed')) return undefined
     const at = this.now()
+    if (e.state === 'maybe' && this.port.replays) {
+      Object.assign(e, { state: 'undo', undoUntil: at, resent: true, outcome: undefined })
+      this.emit()
+      this.pump()
+      this.tellSend()
+      return id
+    }
     const next = newClientMsgId()
     if (e.state === 'failed' && !e.lost) e.unsent = true
     e.state = 'superseded'
@@ -570,8 +579,9 @@ export class SendQueue {
 
   /** One attempt under the entry's current id. Through a port that can pin, the request waits until the message is stored (spec 2027-01-02 §7). */
   private dispatch(e: QueueEntry): void {
+    // sent again under its id, its row may carry the first hand-out's time: the text match still starts there
+    if (!this.replaying(e)) e.startedAt = this.now()
     e.state = 'sending'
-    e.startedAt = this.now()
     this.emit()
     const id = e.ids[e.ids.length - 1]
     const { text, resent, reset } = e
@@ -587,6 +597,11 @@ export class SendQueue {
       // the queue left, or the wait was long: the pane may show another conversation by now, and this text must not reach it
       submit(pinned, resent || this.disposed || this.retiredDone !== null || e.startedAt - since > PIN_CHECK_MS)
     })
+  }
+
+  /** This attempt sends an id that already had an outcome. */
+  private replaying(e: QueueEntry): boolean {
+    return this.port.replays === true && e.settledAt !== undefined
   }
 
   /** The retry timer fired: the next attempt, under the id chosen when it was scheduled. */
@@ -611,6 +626,8 @@ export class SendQueue {
       return
     }
     if (e.state !== 'sending' || !this.list.includes(e)) return // already echoed by the transcript
+    // this attempt never went out, but the first may have arrived: still `maybe`, or the next try would take a new id and send it twice
+    if (this.replaying(e) && o.kind === 'rejected' && o.unsent) o = { kind: 'network' }
     e.outcome = o
     e.settledAt = this.now()
     if (o.kind === 'refused' && o.reason === 'busy' && (e.busyRetries ?? 0) < BUSY_RETRIES) {
