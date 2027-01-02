@@ -44,6 +44,7 @@ func (f *fakeWorker) LiveWorker(context.Context, string) (convfeed.ExecOwner, bo
 func newModule(panes fakePanes, w *fakeWorker) *Module {
 	m := New()
 	m.panes, m.workers = panes, w
+	m.tea.bin = "/nonexistent/tea" // never the real one on PATH
 	return m
 }
 

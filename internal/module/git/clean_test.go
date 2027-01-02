@@ -54,6 +54,10 @@ func TestCleanURL(t *testing.T) {
 	for in, want := range map[string]string{
 		"https://github.com/o/r/pull/1": "https://github.com/o/r/pull/1",
 		"http://github.com/o/r":         "",
+		"https://u:FAKE@github.com/o":   "",
+		"https://FAKE@github.com/o":     "",
+		"https:///u:FAKE@github.com/o":  "", // no host to Go, one with credentials to a browser
+		"https:/\\u:FAKE@github.com/o":  "",
 		"javascript:alert(1)":           "",
 		"https://x/\x1b[201~y":          "",
 		"https://x/\x00":                "",

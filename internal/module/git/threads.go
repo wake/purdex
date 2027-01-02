@@ -98,12 +98,11 @@ func (g ghRunner) threads(ctx context.Context, owner, repo string, number int) (
 			if len(t.Comments) == maxThreadComment {
 				break
 			}
-			var cc Comment
+			author := ""
 			if c.Author != nil {
-				cc.Author, _ = clean(c.Author.Login, maxAuthor, 1)
+				author = c.Author.Login
 			}
-			cc.Body, cc.Truncated = clean(c.Body, maxBody, maxBodyLines)
-			t.Comments = append(t.Comments, cc)
+			t.Comments = append(t.Comments, cleanComment(author, c.Body))
 		}
 		if len(t.Comments) == 0 && n.Comments.TotalCount <= len(n.Comments.Nodes) { // every comment it has is hidden
 			continue
@@ -112,8 +111,21 @@ func (g ghRunner) threads(ctx context.Context, owner, repo string, number int) (
 		all = append(all, t)
 	}
 	sort.SliceStable(all, func(i, j int) bool { return !all[i].Outdated && all[j].Outdated })
-	if len(all) > maxThreads {
-		return all[:maxThreads], len(all) - maxThreads, nil
+	shown, omitted := capThreads(all)
+	return shown, omitted, nil
+}
+
+func cleanComment(author, body string) (c Comment) {
+	c.Author, _ = clean(author, maxAuthor, 1)
+	c.Body, c.Truncated = clean(body, maxBody, maxBodyLines)
+	return c
+}
+
+// capThreads keeps the first maxThreads and says how many were left out; the list is never nil.
+func capThreads(all []Thread) ([]Thread, int) {
+	if all == nil {
+		return []Thread{}, 0
 	}
-	return all, 0, nil
+	n := min(len(all), maxThreads)
+	return all[:n], len(all) - n
 }
