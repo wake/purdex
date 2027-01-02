@@ -34,7 +34,7 @@ const cases: Case[] = [
   { name: 'a peer row is not mine', ev: { shownRows: [row(11_000, 'hi', 'peer')], rawRows: [row(11_000, 'hi', 'peer')] }, want: [absent] },
   { name: 'a row 10 s after the Enter', ev: { shownRows: [row(20_000)], rawRows: [row(20_000)] }, want: [queued(row(20_000))] },
   { name: 'a row later than that is another send\'s, and holds the conclusion back', ev: { shownRows: [row(20_001)], rawRows: [row(20_001)] }, want: [unsure] },
-  { name: 'a row too late does not hide the item', ev: { shownRows: [row(20_001)], rawRows: [row(20_001)], items: [item('u1', 11_000)] }, want: [read('u1')] },
+  { name: 'a row too late shows that another sent the text: the item may be theirs', ev: { shownRows: [row(20_001)], rawRows: [row(20_001)], items: [item('u1', 11_000)] }, want: [unsure] },
   { name: 'an item has no such limit: it may be read off the queue minutes later', ev: { items: [item('u1', 300_000)] }, want: [read('u1')] },
   { name: 'two lost, a row for each and one too late for both', lost: [a, b], ev: { shownRows: [row(11_000), row(21_000), row(30_001)] }, want: [queued(row(11_000)), queued(row(21_000))] },
   { name: 'two lost, two rows only the second can have: neither', lost: [a, b], ev: { shownRows: [row(21_000), row(22_000)] }, want: [unsure, unsure] },

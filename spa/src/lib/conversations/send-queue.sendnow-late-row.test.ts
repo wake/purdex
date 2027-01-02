@@ -154,15 +154,16 @@ describe('send now on a row the App took for its own message', () => {
     expect(r.run).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the busy retries used when the row takes over', async () => {
+  it.each([['after', false], ['before', true]])('keeps the busy retries used when the row takes over (the message is read %s the answer)', async (_name, readFirst) => {
     const r = await rig()
     await r.press()
     r.stage('queued')
     await r.show(row(LATE))
     const busy = () => r.answer({ kind: 'refused', reason: 'busy' })
-    await busy()
+    if (!readFirst) await busy()
     r.stage('read', { entered_at: ENTER })
     await r.show(row(LATE))
+    if (readFirst) await busy()
     for (const ms of [1000, 2000, 4000]) { await wait(ms); await busy() }
     expect(r.run).toHaveBeenCalledTimes(4)
     expect(r.q.takeSendNowNotice()).toEqual({ kind: 'refused', reason: 'busy' })

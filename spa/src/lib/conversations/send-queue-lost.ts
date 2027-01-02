@@ -63,20 +63,19 @@ export function coveredFrom(turns: readonly Turn[], hasMoreBefore: boolean, deta
 
 /**
  * Hands the rows or items of ONE text to the messages of that text: none at all → an empty map; every message gets its own, in order of start and time, none
- * earlier than its start → those; anything else (too few, a start unknown) → all `unsure`. A time between two starts proves nothing: an older message may
- * have been written late. What is stamped more than `within` after every start is nobody's here; a start that is not known rules nothing out.
+ * earlier than its start → those; anything else (too few, a start unknown, one stamped more than `within` after the start it would go to) → all `unsure`. A time
+ * between two starts proves nothing: an older message may have been written late.
  */
 function pairByStart<T extends { at: number }>(claimants: readonly TrackedEntry[], found: readonly T[], within = Infinity): Map<TrackedEntry, T | 'unsure'> {
   const byStart = claimants.map((c) => [c, c.hostFrom ?? Infinity] as const).sort((x, y) => x[1] - y[1])
-  const late = (at: number, from: number): boolean => at > from + within
-  const pool = found.filter((f) => f.at >= (byStart[0]?.[1] ?? Infinity) - SLACK_MS && byStart.some(([, from]) => !late(f.at, from))).sort((x, y) => x.at - y.at)
+  const pool = found.filter((f) => f.at >= (byStart[0]?.[1] ?? Infinity) - SLACK_MS).sort((x, y) => x.at - y.at)
   if (pool.length === 0) return new Map()
   let i = 0
   const pairs = byStart.map(([c, from]) => {
     while (i < pool.length && pool[i].at < from - SLACK_MS) i++
     return [c, pool[i++]] as const
   })
-  return new Map<TrackedEntry, T | 'unsure'>(pairs.every(([, f], k) => f && !late(f.at, byStart[k][1])) ? pairs : byStart.map(([c]) => [c, 'unsure'] as const))
+  return new Map<TrackedEntry, T | 'unsure'>(pairs.every(([, f], k) => f && f.at <= byStart[k][1] + within) ? pairs : byStart.map(([c]) => [c, 'unsure'] as const))
 }
 
 /**

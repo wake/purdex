@@ -262,6 +262,7 @@ export class SendNowIntent {
     if (waiting.length === 0 && rows.length === 0) return
     if (waiting.some((e) => whereIs(e, this.host.stagesMode(), now) === 'way')) return
     if (![...waiting, ...rows].some((m) => this.batch.has(m))) this.dropBudget()
+    this.batch = new Set<unknown>([...waiting, ...rows])
     for (const e of [...waiting, ...rows]) e.rush = 'going'
     this.asking = { members: true, cut: false } // before anything is told: a re-entry finds the request outside
     this.host.emit()
@@ -296,7 +297,6 @@ export class SendNowIntent {
     const asked = this.asking
     if (this.host.stopped() || !asked) return
     if (o.kind === 'refused' && o.reason === 'busy' && this.tries < BUSY_RETRIES) {
-      this.batch = new Set<unknown>([...this.host.entries(), ...this.marks].filter((m) => m.rush === 'going'))
       this.retry = setTimeout(() => this.again(), BUSY_RETRY_BASE_MS * 2 ** this.tries++)
       return
     }
