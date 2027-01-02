@@ -116,7 +116,7 @@ func TestGiteaReview_BodyCacheAndOneLookupAtATime(t *testing.T) {
 			defer wg.Done()
 			rec := asAdmin(m, context.Background())
 			assert.Equal(t, 200, rec.Code, rec.Body.String())
-			assert.JSONEq(t, `{"provider":"gitea","pr":{"number":1,"url":"https://git.example.invalid/o/r/pulls/1","title":"t","state":"open","draft":false}}`, rec.Body.String())
+			assert.JSONEq(t, `{"provider":"gitea","branch":"main","pr":{"number":1,"url":"https://git.example.invalid/o/r/pulls/1","title":"t","state":"open","draft":false}}`, rec.Body.String())
 		}()
 	}
 	wg.Wait()

@@ -33,6 +33,7 @@ const (
 // Review is the pull request of a branch and its checks; PR is nil (and Checks absent) when there is none.
 type Review struct {
 	Provider string  `json:"provider"`
+	Branch   string  `json:"branch,omitempty"` // the one that was asked about: HEAD may have moved since the App read its status
 	PR       *PR     `json:"pr"`
 	Checks   *Checks `json:"checks,omitempty"`
 }

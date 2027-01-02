@@ -89,6 +89,7 @@ func TestReview_BodyAndCacheForSixtySeconds(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	assert.Equal(t, 1, got.PR.Number)
 	assert.Equal(t, 1, got.Checks.Passed)
+	assert.Contains(t, rec.Body.String(), `"branch":"main"`)
 
 	clk.add(59 * time.Second)
 	asAdmin(m, context.Background())
@@ -97,6 +98,15 @@ func TestReview_BodyAndCacheForSixtySeconds(t *testing.T) {
 	rec = asAdmin(m, context.Background())
 	assert.Equal(t, 2, execs(t, ghDir), "expired")
 	assert.Contains(t, rec.Body.String(), `"number":2`)
+}
+
+// The App cannot tell which branch was checked out when the daemon looked: the answer says it.
+func TestReview_TheAnswerNamesTheBranchThatWasAsked(t *testing.T) {
+	m, d, _, _ := reviewModule(t, okPR(1), okPR(2))
+	for _, b := range []string{"feat/a", "main", "feat/a"} {
+		gitIn(t, d, "checkout", "-q", "-B", b)
+		assert.Contains(t, asAdmin(m, context.Background()).Body.String(), `"branch":"`+b+`"`)
+	}
 }
 
 func TestReview_ErrorsAreAnsweredAndCached(t *testing.T) {
