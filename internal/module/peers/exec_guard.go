@@ -19,6 +19,9 @@ func (m *Module) ownEnvelope(ctx context.Context, snap configSnapshot) ipeers.En
 	return env
 }
 
+// notNativeHint follows ReasonMailboxNotNative to the sender.
+const notNativeHint = "a worker takes peer messages only over the native channel, which its host has not turned on ([nex.peer] delivery)"
+
 // peersForHost marks the executions undeliverable: another host cannot reach
 // their mailbox yet (peer mailbox spec §5), and the daemon there would
 // otherwise post to the running turn's process.

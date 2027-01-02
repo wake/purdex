@@ -20,6 +20,10 @@ const nativeFailurePrefix = "peer native delivery: "
 // handshakeFailurePrefix starts the detail of a turn whose process was
 // started but never reported in (execution/launch.go). A message wrapped in
 // the prompt is written before that, and Nexen still calls it a failed launch.
+//
+// Peers sends here only while delivery is native (MailboxNative), so this and
+// inputFailurePrefix are a second line: they matter for the few turns Nexen
+// wraps even then (one after an interrupt, a text holding an envelope tag).
 const handshakeFailurePrefix = "provider handshake"
 
 // inputFailurePrefix starts the detail of a turn whose prompt could not be

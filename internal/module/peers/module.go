@@ -865,7 +865,7 @@ func (m *Module) localEnvelope(ctx context.Context, hostID, alias string) ipeers
 	}
 
 	previousRefs, lineageUnavailable := m.previousRefs()
-	execs, mailbox, execsUnavailable := m.executions(invCtx)
+	execs, mailbox, native, execsUnavailable := m.executions(invCtx)
 	// Virtual names (Peer Address v5): every live conversation is named once,
 	// at first sighting, and the row pinned to its live entry is addressed by
 	// that name. Under invCtx, the inventory's one budget: a name store that
@@ -897,6 +897,7 @@ func (m *Module) localEnvelope(ctx context.Context, hostID, alias string) ipeers
 		// One row per execution (peer mailbox spec §4.1).
 		Executions:     execs,
 		MailboxEnabled: mailbox,
+		MailboxNative:  native,
 	})
 
 	return ipeers.Envelope{
@@ -952,10 +953,10 @@ func (m *Module) localNames(ctx context.Context) *ipeers.NamesInfo {
 // lists none and reports unavailable, under which a miss is not-ready rather
 // than not-found. The read runs on its own goroutine, as snapshotWithin's
 // does, so a page that does not honour ctx cannot hold the inventory.
-func (m *Module) executions(ctx context.Context) (rows []execpeers.Row, mailbox, unavailable bool) {
+func (m *Module) executions(ctx context.Context) (rows []execpeers.Row, mailbox, native, unavailable bool) {
 	ep := m.execPeers()
 	if ep == nil {
-		return nil, false, false
+		return nil, false, false, false
 	}
 	type result struct {
 		rows []execpeers.Row
@@ -974,9 +975,9 @@ func (m *Module) executions(ctx context.Context) (rows []execpeers.Row, mailbox,
 	}
 	if res.err != nil {
 		m.logf("peers: inventory: execution list unavailable, listing no execution: %v", res.err)
-		return nil, false, true
+		return nil, false, false, true
 	}
-	return res.rows, ep.MailboxEnabled(), false
+	return res.rows, ep.MailboxEnabled(), ep.MailboxNative(), false
 }
 
 // previousRefs reads the relay lineage the team module publishes under
