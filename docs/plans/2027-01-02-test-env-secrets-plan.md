@@ -1,6 +1,6 @@
 # 計畫：`pdx test` 不把秘密環境變數帶進測試行程（#4683）
 
-規格：`docs/specs/2027-01-02-test-env-secrets-spec.md`。一張 PR，估計 300 行以內、約 8 個檔。
+規格：`docs/specs/2027-01-02-test-env-secrets-spec.md`。一張 PR，估計 300 行以內、約 8 個檔。（2027-01-02 加入 Task 6、7 後約 600 行、15 個檔，仍是一張。）
 
 ## 測試資料的規矩
 
@@ -47,8 +47,28 @@
 
 `cmd/pdx/plugin/purdex/skills/pdx-test/SKILL.md`：快車道與 `--adhoc` 不帶像秘密的變數；需要時在 task 的 `env` 列名字，列了就可能出現在 log。
 
+## Task 6：`--env NAME` 與沒帶的那一行（規格第 3 節）
+
+檔案：`internal/wwd/testcmd/{args,run,adhoc,fastrun,report}.go`、`internal/wwd/fastlane/fastlane.go` 與各自的測試。
+
+- `Args.Env []string`；`--env NAME`／`--env=NAME`，在 `--` 之前；名稱要合 `run.ValidEnvName`，否則報用法錯誤且不重印那個字。`--list` 不收。
+- `fastlane.Request.AllowEnv []string`：名單與 task 的 `"NAME"` 併用，但不套 `WWD_*`／`PDX_*` 的限制（那是給 manifest 的）。
+- 要進佇列時有 `--env`：結束碼 4，不送出。
+- `Report.Withheld []string`（在 `Summary` 之前）取代 Task 3 的 `Notes` 那一行；`Print` 印在第一行之後。即時串流的 `--adhoc` 在指令開始前先印到 stderr，成功時結尾不重複。
+
+測試：放行後帶得進去且不在 `Withheld`；`NAME=value` 被拒而且訊息裡沒有那個值；佇列 task 被拒、沒有送出；環境沒有那個名字時照跑；失敗訊息很多時那一行仍在第二行；即時輸出時它在指令輸出之前；登記的工作內容裡沒有 `--env`。
+
+## Task 7：外掛補 `--env`（規格 3a）
+
+檔案：`cmd/pdx/plugin/purdex/hooks/gate.js`（現在 404 行，不必先搬）、`gate.test.ts`，以及 `SKILL.md` 的那一段。
+
+- `headOf` 收集跳過的賦值名稱；`entryCandidates` 累計前面 `export` 的名稱。task（不進佇列的）與 `--adhoc` 的改寫補 `--env 名稱`，去重。
+- 既有期望會變：`FOO=1 … spa-file` 與 `FOO=1 … --adhoc` 那兩條（約第 95、318 行）多出 `--env FOO`。
+
+測試：行首一個與多個賦值、`env X=1 指令`、前面的 `export`；前一段指令自己的行首賦值不算到後一段；進佇列的改寫不補。
+
 ## 檢查
 
 - 每個 Task 先紅再修，各一個 job；每條新測試改壞一次，一次一個 job。
-- 合併前：`pdx test go-changed` 跑 `./internal/redact/`、`./internal/wwd/fastlane/`、`./internal/wwd/testcmd/`、`./internal/wwd/manifest/`、`./internal/tmux/`；`mod-changed`（動到外掛的 skill）；`lint`；`arch-guard`。沒有新增鎖或 goroutine，不跑 `go-race`。正式碼沒有新增 `exec.Command`，不跑 `execstat-guard`。
+- 合併前：`pdx test go-changed` 跑 `./internal/redact/`、`./internal/wwd/fastlane/`、`./internal/wwd/testcmd/`、`./internal/wwd/manifest/`、`./internal/tmux/`；`mod-changed` 與 `mod-hooks`（動到外掛）；`lint`；`arch-guard`。沒有新增鎖或 goroutine，不跑 `go-race`。正式碼沒有新增 `exec.Command`，不跑 `execstat-guard`。
 - codex R1、攻擊、critic。
