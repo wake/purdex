@@ -68,10 +68,8 @@ func TestBuild_ExecutionRows_IdleAndRunning(t *testing.T) {
 	if b.Agent.PID != 222 || b.ExecState != "running" || b.Address != "mlab/"+RefID(exSidB) {
 		t.Errorf("row B = %+v agent %+v", b, *b.Agent)
 	}
-	// P4a: listed and addressable, not deliverable until the mailbox last hop
-	// is wired.
-	if a.Deliverable || a.Reason != ReasonMailboxNotWired {
-		t.Errorf("deliverable/reason = %v/%q, want false/%q", a.Deliverable, a.Reason, ReasonMailboxNotWired)
+	if !a.Deliverable || a.Reason != "" || !b.Deliverable {
+		t.Errorf("deliverable/reason = %v/%q and %v, want both deliverable", a.Deliverable, a.Reason, b.Deliverable)
 	}
 }
 

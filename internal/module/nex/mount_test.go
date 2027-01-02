@@ -106,6 +106,7 @@ func newMountFixtureWith(t *testing.T, adjust func(*pdxconfig.Config)) *mountFix
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "") // set, it would win over HOME and name the real directory
 	t.Setenv("PATH", launchdPath)
 	writeHostCredential(t, home)
 

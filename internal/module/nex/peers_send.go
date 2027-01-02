@@ -22,6 +22,10 @@ const nativeFailurePrefix = "peer native delivery: "
 // the prompt is written before that, and Nexen still calls it a failed launch.
 const handshakeFailurePrefix = "provider handshake"
 
+// inputFailurePrefix starts the detail of a turn whose prompt could not be
+// written in full (adapter/claude.go, Start): some or all of it may be in.
+const inputFailurePrefix = "starting provider: adapter: writing input to stdin"
+
 // peerSendErrors is spec §4.2's error table: what each of the engine's errors
 // says about a message that was not handed to the execution.
 var peerSendErrors = []struct {
@@ -134,7 +138,8 @@ func (p *execPeers) send(ctx context.Context, executionID string, m execpeers.Pe
 // message having reached a process.
 func notHandedOver(t store.Turn) bool {
 	return t.State == "stalled" ||
-		t.State == "done" && t.Pid == 0 && !strings.HasPrefix(t.Detail, handshakeFailurePrefix)
+		t.State == "done" && t.Pid == 0 && !strings.HasPrefix(t.Detail, handshakeFailurePrefix) &&
+			!strings.HasPrefix(t.Detail, inputFailurePrefix)
 }
 
 // peerTurn reads the turn msgID opened, also when ctx has already ended: that
@@ -150,6 +155,9 @@ func (p *execPeers) peerTurn(ctx context.Context, executionID, msgID string) (st
 func launchFailure(t store.Turn) (reason string, failed bool) {
 	if strings.HasPrefix(t.Detail, handshakeFailurePrefix) {
 		return "handshake_failed", true
+	}
+	if strings.HasPrefix(t.Detail, inputFailurePrefix) {
+		return "input_write_failed", true
 	}
 	rest, failed := strings.CutPrefix(t.Detail, nativeFailurePrefix)
 	if !failed {

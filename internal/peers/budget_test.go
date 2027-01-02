@@ -21,6 +21,9 @@ func TestBudgetChain_EachLayerOutlastsItsDownstream(t *testing.T) {
 	if SendRequestTimeout < SenderWorstCase+TimeoutMargin {
 		t.Errorf("the CLI's SendRequestTimeout %v must outlast the sender daemon's worst case %v by the margin %v", SendRequestTimeout, SenderWorstCase, TimeoutMargin)
 	}
+	if InventoryBudget+MailboxWait > SenderWorstCase || MailboxWait <= 10*time.Second {
+		t.Errorf("MailboxWait %v must fit in the sender daemon's worst case %v and outlast the 10 s in which a missing inbox is found", MailboxWait, SenderWorstCase)
+	}
 	if TimeoutMargin <= 0 || TimeoutMargin < time.Second {
 		t.Errorf("TimeoutMargin %v is no margin", TimeoutMargin)
 	}

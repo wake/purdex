@@ -31,6 +31,9 @@ func TestBudgetChain_TheRunningTimeoutsAreTheDerivedOnes(t *testing.T) {
 	if m.budget != ipeers.InventoryBudget {
 		t.Errorf("inventory budget = %v, want %v", m.budget, ipeers.InventoryBudget)
 	}
+	if m.mailboxWait != ipeers.MailboxWait {
+		t.Errorf("mailbox wait = %v, want %v", m.mailboxWait, ipeers.MailboxWait)
+	}
 	if m.sockWriteTimeout != ipeers.SocketWriteTimeout {
 		t.Errorf("socket write timeout = %v, want %v", m.sockWriteTimeout, ipeers.SocketWriteTimeout)
 	}

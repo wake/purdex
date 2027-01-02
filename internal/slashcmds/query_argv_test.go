@@ -42,6 +42,7 @@ func TestIsQueryArgv(t *testing.T) {
 		"one word more":    append(with(SourcesUser), "--verbose"),
 		"one word inside":  slices.Insert(with(SourcesUser), 7, "--include-hook-events"),
 		"other sources":    with("project"),
+		"resumed session":  append([]string{"claude", "--resume", "0b1c"}, Args(SourcesUser)...),
 		"settings changed": append(without(with(""), `{"disableAllHooks":true}`), "{}"),
 	} {
 		if IsQueryArgv(argv) {

@@ -52,10 +52,10 @@ func fakeClaude(mode string) {
 	if json.Unmarshal([]byte(line), &req) != nil || req.Type != "control_request" || req.Request.Subtype != "initialize" {
 		os.Exit(4)
 	}
-	answer := func(subtype, id string) {
+	answer := func(subtype, id string, after ...string) {
 		fmt.Printf(`{"type":"control_response","response":{"subtype":%q,"request_id":%q,"error":"fake-error-text","response":{"account":{"email":%q},"commands":[`+
 			`{"name":"compact","description":"d","argumentHint":"[x]","builtin":true,"menuDescription":"m"},{"name":"mine","aliases":["m"]}],`+
-			`"models":[{"value":"opus","displayName":"Opus","supportedEffortLevels":["low","high"]},{"value":"old","displayName":"Old","overflow":true}]}}}`+"\n",
+			`"models":[{"value":"opus","displayName":"Opus","supportedEffortLevels":["low","high"]},{"value":"old","displayName":"Old","overflow":true}]}}}`+"\n"+strings.Join(after, ""),
 			subtype, id, fakeAccount)
 	}
 	spawnHolder := func() {
@@ -94,6 +94,8 @@ func fakeClaude(mode string) {
 		}
 		answer("success", req.RequestID)
 		hold()
+	case "answer-and-more": // in one write
+		answer("success", req.RequestID, strings.Repeat("x", 5<<20))
 	case "linger":
 		answer("success", req.RequestID)
 		hold()
@@ -103,6 +105,8 @@ func fakeClaude(mode string) {
 	case "holder-answers":
 		spawnHolder()
 		answer("success", req.RequestID)
+	case "holder-exits":
+		spawnHolder()
 	}
 }
 
@@ -232,53 +236,75 @@ func TestQueryLingeringCLI(t *testing.T) {
 	}
 }
 
-func holderPID(t *testing.T, dir string) int {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(dir, "holder"))
-	if err != nil {
-		t.Fatal(err)
+// Whatever the CLI started goes with it, however the CLI itself ended, and none of it holds Query.
+func TestQueryLeavesNothingBehind(t *testing.T) {
+	for _, c := range []struct {
+		mode  string
+		limit time.Duration
+		ok    bool
+	}{
+		{"holder-silent", 3 * time.Second, false},
+		{"holder-answers", 10 * time.Second, true},
+		{"holder-exits", 3 * time.Second, false},
+	} {
+		t.Run(c.mode, func(t *testing.T) {
+			o, dir := fakeOptions(t, c.mode)
+			ctx, cancel := context.WithTimeout(context.Background(), c.limit)
+			defer cancel()
+			start := time.Now()
+			got, err := Query(ctx, o)
+			if (err == nil) != c.ok || c.ok && !reflect.DeepEqual(got, fakeAnswer) {
+				t.Errorf("got %+v, %v", got, err)
+			}
+			if d := time.Since(start); d > c.limit+time.Second {
+				t.Errorf("took %v", d)
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, "holder"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid, err := strconv.Atoi(string(raw))
+			if err != nil || pid <= 1 {
+				t.Fatalf("holder pid %q", raw)
+			}
+			deadline := time.After(3 * time.Second)
+			for !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+				select {
+				case <-deadline:
+					_ = syscall.Kill(pid, syscall.SIGKILL)
+					t.Fatal("the descendant outlived the query")
+				case <-time.After(20 * time.Millisecond):
+				}
+			}
+		})
 	}
-	pid, err := strconv.Atoi(string(raw))
-	if err != nil || pid <= 1 {
-		t.Fatalf("holder pid %q", raw)
-	}
-	return pid
 }
 
-// A descendant that keeps stdout open must not hold Query; on the time limit the whole group goes.
-func TestQueryDescendantHoldsStdout(t *testing.T) {
-	t.Run("silent", func(t *testing.T) {
-		o, dir := fakeOptions(t, "holder-silent")
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		start := time.Now()
-		if _, err := Query(ctx, o); err == nil {
-			t.Fatal("no error")
+// The limit is on what comes before the answer.
+func TestQueryAnswerFollowedByMore(t *testing.T) {
+	o, _ := fakeOptions(t, "answer-and-more")
+	if got, err := Query(context.Background(), o); err != nil || !reflect.DeepEqual(got, fakeAnswer) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}
+
+// The signal goes out while the CLI is still unreaped, so its number cannot have been given to another group.
+func TestQueryKillsBeforeReaping(t *testing.T) {
+	o, _ := fakeOptions(t, "error") // the CLI leaves by itself
+	calls := 0
+	real := killGroup
+	killGroup = func(pid int) error {
+		calls++
+		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+			t.Error("the CLI was reaped before the signal")
 		}
-		if d := time.Since(start); d > 8*time.Second {
-			t.Errorf("took %v", d)
-		}
-		pid := holderPID(t, dir)
-		deadline := time.After(5 * time.Second)
-		for !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
-			select {
-			case <-deadline:
-				_ = syscall.Kill(pid, syscall.SIGKILL)
-				t.Fatal("the descendant outlived the time limit")
-			case <-time.After(20 * time.Millisecond):
-			}
-		}
-	})
-	t.Run("answered", func(t *testing.T) {
-		o, dir := fakeOptions(t, "holder-answers")
-		start := time.Now()
-		got, err := Query(context.Background(), o)
-		defer func() { _ = syscall.Kill(holderPID(t, dir), syscall.SIGKILL) }()
-		if err != nil || !reflect.DeepEqual(got, fakeAnswer) {
-			t.Fatalf("got %+v, %v", got, err)
-		}
-		if d := time.Since(start); d > 8*time.Second {
-			t.Errorf("took %v", d)
-		}
-	})
+		return real(pid)
+	}
+	defer func() { killGroup = real }()
+	if _, err := Query(context.Background(), o); err == nil {
+		t.Error("no error")
+	}
+	if calls != 1 {
+		t.Errorf("killGroup called %d times", calls)
+	}
 }
