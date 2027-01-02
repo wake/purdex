@@ -3,11 +3,11 @@ package teammod
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"syscall"
+	"time"
 
 	"github.com/wake/purdex/internal/team"
 )
@@ -18,7 +18,8 @@ import (
 //  1. prepareKill only LOOKS: is the member's own process still alive? (no signal) — that decides killed or gone;
 //  2. ApplyTeamCommand decides in one transaction, as for every command: idempotency and id_conflict, consent, the row's
 //     owner, the CAS active → killed|gone, the log — a refused, replayed or conflicting command has signalled nothing;
-//  3. only then signalKill sends SIGTERM, to the process the row recorded (never to whatever the registry shows now).
+//  3. only then signalKill sends SIGTERM, to the process the row recorded (never to whatever the registry shows now);
+//  4. closeSpawnedSession ends the tmux session of a member that was spawned, once that process has ended.
 //
 // A crash, or a failed signal, between 2 and 3 leaves the row `killed` with the process alive. The command is answered
 // with a retryable error then, so the lead host sends the SAME command again: that is a replay, and a replay of a killed
@@ -108,12 +109,81 @@ func (m *Module) signalKill(mk string) (status int, code, detail string) {
 	}
 }
 
-// killedOutcome says whether a kill's answer is `killed` (the process is to be signalled), as opposed to `gone`.
-func killedOutcome(body []byte) bool {
-	var out struct {
-		State string `json:"state"`
+const (
+	killEndPoll  = 100 * time.Millisecond
+	killEndPolls = 50 // 5 s: inside the lead host's InterDaemonTimeout, and its retry covers a slower end
+	// killSessionGiveUp is how long after the kill a session that cannot be closed is still answered "retry". Such an answer
+	// holds every later command of the lead host to this host, so past it the session is left and logged.
+	killSessionGiveUp = 10 * time.Minute
+)
+
+// closeSpawnedSession ends the tmux session a forwarded spawn made for member mk, after its kill (#4706). Only killMember
+// touches tmux, under the local kill's own checks (id, generation, spawn tag), and only once the member's process has ended.
+// An adopted member's session is the user's. allowed re-reads the lead host's consent after the wait.
+func (m *Module) closeSpawnedSession(mk string, allowed func() bool) (status int, code, detail string) {
+	row, found, err := m.store.RemoteMember(mk)
+	if err != nil {
+		return http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log"
 	}
-	return json.Unmarshal(body, &out) == nil && out.State == remoteKilled
+	if !found || row.Origin != team.MemberOriginSpawned || (row.State != remoteKilled && row.State != remoteGone) {
+		return 0, "", ""
+	}
+	status, code, detail = m.closeEndedSession(row, allowed)
+	if status != 0 && m.now()-row.UpdatedAt >= killSessionGiveUp.Milliseconds() {
+		m.logf("[team] kill of %s: its tmux session is left: %s", row.MemberSessionID, detail)
+		return 0, "", ""
+	}
+	return status, code, detail
+}
+
+func (m *Module) closeEndedSession(row remoteMemberRow, allowed func() bool) (status int, code, detail string) {
+	leave := func(why string) (int, string, string) {
+		m.logf("[team] kill of %s: its tmux session is left: %s", row.MemberSessionID, why)
+		return 0, "", ""
+	}
+	if row.PID == 0 || row.ProcStart == "" {
+		return leave("the row recorded no process, so its end cannot be checked")
+	}
+	for i := 0; ; i++ {
+		same, err := m.origins.SameProcess(row.PID, row.ProcStart)
+		if err != nil {
+			return http.StatusServiceUnavailable, team.ErrNotReady, "the member's process could not be verified; retry: " + err.Error()
+		}
+		if !same {
+			break
+		}
+		if row.State == remoteGone { // nothing was signalled: it lives on under another session id
+			return leave("its process still runs")
+		}
+		if i == killEndPolls || m.stopCtx.Err() != nil {
+			return http.StatusServiceUnavailable, team.ErrNotReady, "the member's process has not ended yet; retry"
+		}
+		m.spawnSleep(m.stopCtx, killEndPoll)
+	}
+	if _, live, err := m.origins.ResolveOriginBySession(row.MemberSessionID); err != nil {
+		return http.StatusServiceUnavailable, team.ErrNotReady, "registry unavailable; retry: " + err.Error()
+	} else if live {
+		return leave("its conversation runs in another process")
+	}
+	op, found, err := m.store.GetSpawnOp(row.MK)
+	if err != nil {
+		return http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log"
+	}
+	if !found {
+		return leave("no spawn op of it is recorded")
+	}
+	if m.tmux == nil {
+		return http.StatusServiceUnavailable, team.ErrNotReady, "daemon has no tmux"
+	}
+	if !allowed() {
+		return leave("the lead host's consent was withdrawn")
+	}
+	// gone: the process is known to have ended, so a session tmux no longer has is done, not an error.
+	status, code, detail = m.killMember(memberRow{SpawnOp: op.ID, TmuxID: op.TmuxID, TmuxInstance: op.TmuxInstance, State: team.MemberGone})
+	if status == http.StatusConflict { // taken over: for the lead host the member IS killed, so this is no refusal
+		return leave(detail)
+	}
+	return status, code, detail
 }
 
 // applyKillIn is `kill` (active → killed | gone). Only the lead host's own row of that team is killable; a row that is
