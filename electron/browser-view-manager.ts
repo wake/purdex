@@ -121,6 +121,7 @@ export class BrowserViewManager {
   /** Move view to background (not destroyed — idle timer will discard later). */
   background(paneId: string): void {
     this.deactivate(paneId)
+    this.enforceMaxBackground()
   }
 
   /** `from`: set when the pane's content changed, not when the user typed an address. */
@@ -314,9 +315,6 @@ export class BrowserViewManager {
 
     // Start idle timer
     this.startIdleTimer(paneId)
-
-    // Check max background count
-    this.enforceMaxBackground()
   }
 
   private startIdleTimer(paneId: string): void {
@@ -392,12 +390,12 @@ export class BrowserViewManager {
     return getMetrics(this.views, this.snapshots)
   }
 
-  /** The App page that placed these is gone: the next one asks for what it shows, and finds the page as it was left. */
+  /**
+   * The App page that placed these is gone: the next one asks for what it shows, and finds the page as it was left. So none is
+   * dropped for the count here, where any of them may have been on show; the idle timer and the next `background` see to the rest.
+   */
   backgroundForWindow(win: BrowserWindow): void {
-    const left = [...this.views.values()].filter((entry) => entry.window === win && entry.state === 'active')
-    // Over the background count the oldest go; a page kept for a tab out of sight (placed off-screen) before one on show.
-    for (const entry of left) if (entry.view.getBounds().x >= 0) entry.lastActiveAt = Date.now()
-    for (const entry of left) this.background(entry.paneId)
+    for (const entry of this.views.values()) if (entry.window === win && entry.state === 'active') this.deactivate(entry.paneId)
   }
 
   cleanupForWindow(win: BrowserWindow): void {

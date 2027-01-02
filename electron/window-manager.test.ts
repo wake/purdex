@@ -119,8 +119,8 @@ describe('WindowManager tells when the page of a window is gone', () => {
     wm.setOnPageGone((win) => { calls.push(win === wins[0] ? 'gone 0' : 'gone 1') })
     const wins = [wm.createWindow(), wm.createWindow()]
     for (const [i, c] of created.entries()) c.loadURL.mockImplementation(async () => { calls.push(`load ${i}`) })
-    const emit = (i: number, event: string) => {
-      for (const [name, fn] of created[i].on.mock.calls) if (name === event) fn({}, { reason: 'crashed' })
+    const emit = (i: number, event: string, ...args: unknown[]) => {
+      for (const [name, fn] of created[i].on.mock.calls) if (name === event) fn({}, ...args)
     }
     return { calls, emit }
   }
@@ -129,7 +129,7 @@ describe('WindowManager tells when the page of a window is gone', () => {
   it('a crash: nothing inside the event; then first the word, then the reload, and only for that window', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const { calls, emit } = setup()
-    emit(0, 'render-process-gone')
+    emit(0, 'render-process-gone', { reason: 'crashed' })
     expect(calls).toEqual([])
     await new Promise(setImmediate)
     expect(calls).toEqual(['gone 0', 'load 0'])
@@ -139,7 +139,7 @@ describe('WindowManager tells when the page of a window is gone', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const { calls, emit } = setup()
     const win = (BrowserWindow as never as { last: unknown }).last as { isDestroyed: () => boolean }
-    emit(1, 'render-process-gone')
+    emit(1, 'render-process-gone', { reason: 'crashed' })
     win.isDestroyed = () => true
     await new Promise(setImmediate)
     expect(calls).toEqual([])
@@ -152,5 +152,14 @@ describe('WindowManager tells when the page of a window is gone', () => {
     expect(calls).toEqual([])
     emit(1, 'did-navigate')
     expect(calls).toEqual(['gone 1'])
+  })
+
+  it('a reload that failed: the error page has taken over; a cancelled one or a frame has not', () => {
+    const { calls, emit } = setup()
+    emit(0, 'did-fail-provisional-load', -3, 'ERR_ABORTED', 'http://a.test/', true)
+    emit(0, 'did-fail-provisional-load', -102, 'ERR_CONNECTION_REFUSED', 'http://a.test/', false)
+    expect(calls).toEqual([])
+    emit(0, 'did-fail-provisional-load', -102, 'ERR_CONNECTION_REFUSED', 'http://a.test/', true)
+    expect(calls).toEqual(['gone 0'])
   })
 })

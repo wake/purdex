@@ -1,6 +1,7 @@
 import { BrowserWindow, app, ipcMain } from 'electron'
 import { join } from 'path'
 import { guardAppWindow } from './app-window-guard'
+import { ERR_ABORTED } from './ready-windows'
 
 const BUNDLED_URL = 'app://./index.html'
 
@@ -85,8 +86,11 @@ export class WindowManager {
         this.loadSPA(win)
       })
     })
-    // Every way to reload, once it has worked: not raised by sub-frames, routing or a load that failed.
+    // Every way to reload, once the next document has taken over. An error page does too, and says so in its own event (as ReadyWindows).
     win.webContents.on('did-navigate', () => this.onPageGone?.(win))
+    win.webContents.on('did-fail-provisional-load', (_event, code, _description, _url, isMainFrame) => {
+      if (isMainFrame && code !== ERR_ABORTED) this.onPageGone?.(win)
+    })
 
     win.on('closed', () => {
       for (const h of pendingHandlers) ipcMain.removeListener('spa:ready', h)

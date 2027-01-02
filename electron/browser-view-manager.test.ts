@@ -38,9 +38,8 @@ function fakeContents() {
 vi.mock('electron', () => ({
   WebContentsView: class {
     webContents = fakeContents()
-    bounds = { x: 0, y: 0, width: 0, height: 0 }
-    setBounds = vi.fn((b: typeof this.bounds) => { this.bounds = b })
-    getBounds = () => this.bounds
+    setBounds = vi.fn()
+    getBounds = () => ({ x: 0, y: 0, width: 0, height: 0 })
     setVisible = vi.fn()
     constructor(public options: unknown) { h.calls.push('view'); h.views.push(this) }
   },
@@ -327,16 +326,17 @@ describe('BrowserViewManager', () => {
       expect(views()[0].webContents.loadURL).toHaveBeenCalledTimes(1)
     })
 
-    it('over the background count, the page that was on show is not the one dropped, though it was opened first', async () => {
+    it('over the background count none is dropped: the next page takes back what it shows, and the count holds again after', async () => {
       const m = await newManager()
       const w = win()
-      for (const id of ['shown', 'k1', 'k2', 'k3', 'k4']) {
-        m.open(w, PAGE, id)
-        m.resize(id, id === 'shown' ? { x: 0, y: 40, width: 300, height: 200 } : { ...OFF, width: 300, height: 200 })
-        vi.advanceTimersByTime(1000)
-      }
+      const ids = ['p1', 'p2', 'p3', 'p4', 'p5']
+      for (const id of ids) { m.open(w, PAGE, id); vi.advanceTimersByTime(1000) }
       m.backgroundForWindow(w)
-      expect(['shown', 'k1', 'k2', 'k3', 'k4'].filter((id) => m.getEntry(id))).toEqual(['shown', 'k3', 'k4'])
+      expect(ids.filter((id) => m.getEntry(id))).toEqual(ids)
+      for (const id of ids.slice(0, 4)) m.open(w, PAGE, id)
+      expect(views()).toHaveLength(5)
+      for (const id of ids.slice(0, 3)) m.background(id)
+      expect(ids.filter((id) => m.getEntry(id))).toHaveLength(4)
     })
 
     it('gives the keyboard back to the App, and a second time does nothing', async () => {

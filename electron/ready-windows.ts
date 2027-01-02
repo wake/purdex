@@ -7,7 +7,7 @@ export interface ReadyContents {
   on(event: string, listener: (...args: any[]) => void): unknown // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 
-const ERR_ABORTED = -3
+export const ERR_ABORTED = -3
 
 interface WindowState {
   /** The document now in the window has said ready. */
