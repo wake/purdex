@@ -63,6 +63,8 @@ func TestGiteaLogin_Matching(t *testing.T) {
 		{"ssh by the url's host, any port", "ssh://git@GIT.example.invalid:2222/o/r", one, teaLogin{"work", base}},
 		{"ssh_host with a port", "git@ssh.example.invalid:o/r", loginJSON(giteaLogin("w", base, "SSH.example.invalid:2222", "false")), teaLogin{"w", base}},
 		{"a login under a path", "git@git.example.invalid:o/r", loginJSON(giteaLogin("sub", base+"/git/", "", "false")), teaLogin{"sub", base + "/git"}},
+		{"https, a login under a path is another site", base + "/o/r", loginJSON(giteaLogin("sub", base+"/git", "", "true")), teaLogin{}},
+		{"https, the login at the root and one under a path", base + "/o/r", loginJSON(giteaLogin("sub", base+"/git", "", "true"), giteaLogin("root", base, "", "false")), teaLogin{"root", base}},
 		{"accounts of one url: the default one", base + "/o/r", loginJSON(giteaLogin("a", base, "", "false"), giteaLogin("b", "https://GIT.example.invalid:443", "", "true")), teaLogin{"b", base}},
 		{"accounts of one url, a boolean default", base + "/o/r", loginJSON(giteaLogin("a", base, "", "false"), testLogin{"name": "b", "url": base, "default": true}), teaLogin{"b", base}},
 		{"accounts of one url, no default: the first", base + "/o/r", loginJSON(giteaLogin("a", base, "", "false"), giteaLogin("b", base, "", "false")), teaLogin{"a", base}},

@@ -24,7 +24,7 @@ type teaLogin struct{ name, base string }
 type knownLogin struct {
 	teaLogin
 	host, port, sshHost string
-	def                 bool
+	def, sub            bool // tea's default; the server is under a path
 }
 
 // login picks the login for a non-GitHub origin; false when none matches, or when those that do are of different servers.
@@ -37,7 +37,7 @@ func (t *teaRunner) login(_ context.Context, ri remoteInfo) (teaLogin, bool) {
 			if port == "" {
 				port = "443"
 			}
-			match = ri.host == l.host && port == l.port
+			match = ri.host == l.host && port == l.port && !l.sub // an origin under a path has a third segment, which parseRemote refuses
 		} else { // ssh's port is never the web one
 			match = ri.host == l.host || ri.host == l.sshHost
 		}
@@ -100,7 +100,9 @@ func (t *teaRunner) readLogins() []knownLogin {
 		if h, _, err := net.SplitHostPort(l.sshHost); err == nil {
 			l.sshHost = h
 		}
-		l.teaLogin = teaLogin{name: r.Name, base: "https://" + strings.TrimSuffix(strings.ToLower(u.Host), ":443") + strings.TrimRight(u.EscapedPath(), "/")}
+		path := strings.TrimRight(u.EscapedPath(), "/")
+		l.sub = path != ""
+		l.teaLogin = teaLogin{name: r.Name, base: "https://" + strings.TrimSuffix(strings.ToLower(u.Host), ":443") + path}
 		list = append(list, l)
 	}
 	return list

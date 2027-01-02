@@ -185,18 +185,12 @@ func TestGiteaReview_TheAllowanceIsPerServer(t *testing.T) {
 	}
 	steps = append(steps, twoLogins(), found(7)[0], found(7)[1])
 	m, d, dir, clk := giteaModule(t, giteaURL, steps...)
-	for _, b := range []string{"b1", "b2", "b3", "b4", "b5", "b6"} {
-		gitIn(t, d, "checkout", "-q", "-B", "main")
+	for range 6 {
 		require.Equal(t, 200, asAdmin(m, context.Background()).Code)
-		gitIn(t, d, "checkout", "-q", "-b", b)
 		m.mu.Lock()
 		clear(m.reviews) // the same branch again, without waiting out its minute
 		m.mu.Unlock()
-		gitIn(t, d, "checkout", "-q", "main")
 	}
-	m.mu.Lock()
-	clear(m.reviews)
-	m.mu.Unlock()
 	gitIn(t, d, "remote", "set-url", "origin", "git@ssh.example.invalid:o/r") // the same server by ssh
 	rateLimited(t, asAdmin(m, context.Background()))
 	assert.Equal(t, 13, execs(t, dir), "the list and 12 calls")
