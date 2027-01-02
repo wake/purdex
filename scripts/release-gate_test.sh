@@ -34,6 +34,9 @@ task=$2
 var=FAKE_RC_$(echo "$task" | tr '-' '_')
 rc=$(eval "echo \${$var:-0}")
 [ "${FAKE_NOREPORT:-}" = "$task" ] && { echo "pdx test: no host that holds the labels can take $task right now, queued anyway: air26 (off)" >&2; echo "pdx test: wwd did not answer; do not resend" >&2; exit 3; }
+# a job that was cancelled while it was queued ran nowhere (#4724); and a report whose members are not what they should be
+[ "${FAKE_CANCELLED:-}" = "$task" ] && { printf '{"id":"job-%s","task":"%s","state":"cancelled","exit":null,"host":"","cache_hit":false,"duration_s":0}\n' "$task" "$task"; exit 130; }
+[ "${FAKE_ODD:-}" = "$task" ] && { printf '{"id":"","task":"%s","state":"failed","exit":"","host":"two words","duration_s":"soon"}\n' "$task"; exit 1; }
 cache=false; [ "${FAKE_CACHE:-}" = "$task" ] && cache=true
 state=succeeded; [ "$rc" != 0 ] && state=failed
 [ -n "${FAKE_MOVE_TO:-}" ] && [ "$task" = go-all ] && git checkout -q --detach "$FAKE_MOVE_TO"
@@ -96,6 +99,19 @@ unset FAKE_NOREPORT
 echo "$out" | grep "e2e" | grep -q "FAIL" || fail "a task with no report must be marked FAIL: $out"
 has "$out" "no report" "the reason"
 has "$out" "do not resend" "what pdx said at the end, not the note before it"
+
+# 3b. a cancelled job, or a report with empty or odd members: its row reads FAIL and every other row is still printed (#4724)
+for bad in FAKE_CANCELLED FAKE_ODD; do
+	export "$bad=go-all"
+	run "$c1"
+	unset "$bad"
+	hasnt "$out" "unbound variable" "$bad"
+	[ "$rc" = 1 ] || fail "$bad: exit $rc, want 1: $out"
+	echo "$out" | grep "^go-all " | grep -q "FAIL" || fail "$bad: go-all must be FAIL: $out"
+	[ "$(echo "$out" | grep "^go-all " | wc -w | tr -d ' ')" = 7 ] || fail "$bad: the row of go-all must have all 7 columns: $out"
+	[ "$(echo "$out" | grep -c " pass ")" = "$((NALL - 1))" ] || fail "$bad: the other rows must be printed: $out"
+	has "$out" "$((NALL - 1)) passed (0 from cache), 1 failed" "$bad: the summary"
+done
 
 # 4. --skip: not sent, written as skipped (never as a pass); everything else passing is incomplete (3), a failure is still 1
 run --skip wwd-linux --skip wwd-linux-vet "$c1"
