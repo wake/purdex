@@ -21,9 +21,9 @@ const (
 	maxWaiterName = 64
 )
 
-// waiters is who waits for which locks, in the order they were first refused. The zero value is ready to use. mu is held from the look at
-// the places until the keys are taken or the refusal has its place (register), so that nobody gets in between. Under it the lock table's own
-// lock is taken, never the service's.
+// waiters is who waits for which locks, in the order they were first refused. The zero value is ready to use. mu is held from the
+// admission to a slot until the keys are taken or the refusal has its place (register), so that nobody gets in between. Under it the
+// service's lock and the lock table's are taken; neither is ever held when this one is.
 type waiters struct {
 	mu   sync.Mutex
 	seq  uint64
@@ -84,10 +84,8 @@ func (w *waiters) refused(id string, keys []string, now time.Time) {
 	}
 }
 
-// refusedSlot keeps the place of id, if it has one, without holding anyone back.
+// refusedSlot keeps the place of id, if it has one, without holding anyone back. w.mu is held.
 func (w *waiters) refusedSlot(id string, now time.Time) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	w.forget(now)
 	if me := w.byID[id]; me != nil {
 		me.seen, me.noSlot = now, true

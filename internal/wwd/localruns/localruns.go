@@ -169,6 +169,11 @@ func (s *Service) register(ctx context.Context, req wire.LocalRunRequest) (wire.
 		return wire.LocalRunResponse{}, http.StatusBadRequest, err // the request is malformed; the queue is not the problem
 	}
 	heavy := req.AdHoc
+	// The slot, the places and the keys are one step. It ends when the keys are taken, or after a refusal has given its slot back (this
+	// defer runs after the one below): a slot kept by one that is sent back would send the one in front of it back too, for the slot.
+	s.waiters.mu.Lock()
+	placed := sync.OnceFunc(s.waiters.mu.Unlock)
+	defer placed()
 	if err := s.admit(heavy); err != nil {
 		s.waiters.refusedSlot(req.Waiter, s.Now())
 		return wire.LocalRunResponse{}, http.StatusTooManyRequests, err
@@ -181,9 +186,6 @@ func (s *Service) register(ctx context.Context, req wire.LocalRunRequest) (wire.
 			s.mu.Unlock()
 		}
 	}()
-	s.waiters.mu.Lock()
-	placed := sync.OnceFunc(s.waiters.mu.Unlock)
-	defer placed()
 	if keys := s.waiters.ahead(req.Waiter, req.Locks, s.Now()); len(keys) > 0 {
 		s.waiters.refused(req.Waiter, req.Locks, s.Now())
 		return wire.LocalRunResponse{}, http.StatusConflict, s.waitedFor(req.Locks, keys)

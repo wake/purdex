@@ -295,6 +295,35 @@ func TestACallerInTheMiddleOfAskingDoesNotOvertakeAWaiter(t *testing.T) {
 	}
 }
 
+// A caller that is sent back does not keep the last slot from another meanwhile: that one would be told "no slot", hold nobody back for it,
+// and lose the lock to the one behind it.
+func TestACallerThatIsSentBackNeverTakesTheSlotOfAnother(t *testing.T) {
+	l := newLane(t, &fakeQueue{})
+	l.s.Room = room(wire.Slots{Light: 1}, nil)
+	l.hold("go")
+	req, err := wire.Decode[wire.LocalRunRequest](request(t, "go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var noSlot atomic.Int32
+	for i := range 8 {
+		wg.Go(func() {
+			r := req
+			r.Waiter = fmt.Sprint("w", i)
+			for range 2000 {
+				if _, code, _ := l.s.Register(t.Context(), r); code != busy {
+					noSlot.Add(1)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if n := noSlot.Load(); n != 0 {
+		t.Fatalf("%d of 16000 questions were not answered with the busy lock, though no run has the slot", n)
+	}
+}
+
 func TestManyWaitersAtOnceAllGetTheLockOnce(t *testing.T) {
 	l := newLane(t, &fakeQueue{})
 	h := l.hold("go")
