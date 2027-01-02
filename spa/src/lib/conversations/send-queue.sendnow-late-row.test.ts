@@ -93,6 +93,20 @@ describe('send now on a row the App took for its own message', () => {
     expect(r.run).toHaveBeenCalledTimes(1)
   })
 
+  it('is one request when the guess is given up while it is out: it had the row too', async () => {
+    const r = await rig()
+    await r.press()
+    r.stage('queued')
+    await r.show(row(LATE))
+    expect(r.run).toHaveBeenCalledTimes(1)
+    r.stage('queued', { entered_at: ENTER })
+    await r.show(row(LATE))
+    await r.answer({ kind: 'sent_now' })
+    await r.show([...row(LATE), { text: 'other', at: LATE + 1 }]) // the queue line leaves it a moment longer
+    await wait(2 * WAY_MS)
+    expect(r.run).toHaveBeenCalledTimes(1)
+  })
+
   it('is not run for a row that was the message\'s own and is listed a moment after it was read', async () => {
     const r = await rig(ENTER + 300)
     await r.press()
