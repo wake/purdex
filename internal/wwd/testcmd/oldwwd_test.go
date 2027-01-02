@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wake/purdex/internal/wwd/wire"
 )
@@ -33,8 +34,9 @@ func TestARefusalOfAPatternThisPdxTakesSaysTheWWDMayBeOlder(t *testing.T) {
 		"a pattern refused here too": func(r *wire.Result) {
 			r.Summary.Tail = []string{`args_invalid: package "../x" is not a package pattern`}
 		},
-		"another refusal":         func(r *wire.Result) { r.Summary.Tail = []string{"args_invalid: task race needs at least one package"} },
-		"a job that ran":          func(r *wire.Result) { r.Exit = ip(1) },
+		"another refusal": func(r *wire.Result) { r.Summary.Tail = []string{"args_invalid: task race needs at least one package"} },
+		"a job that ran":  func(r *wire.Result) { r.Exit = ip(1) },
+		"a job that ran and was ended without an exit": func(r *wire.Result) { now := time.Now(); r.StartedAt, r.Reason = &now, "timeout" },
 		"no summary":              func(r *wire.Result) { r.Summary = nil },
 		"no tail":                 func(r *wire.Result) { r.Summary.Tail = nil },
 		"the words in the middle": func(r *wire.Result) { r.Summary.Tail = []string{"x", said} },

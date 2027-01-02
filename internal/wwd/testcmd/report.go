@@ -50,7 +50,7 @@ func ReportOfJob(j wire.Job) Report {
 // oldWWDNote says that the host's wwd may be older than this pdx: it sent the job back for a package pattern that is one here. "" otherwise.
 // COMPAT(wwd-whole-tree) revisit:2027-04-02 when the wwd of every host of the pool takes ./... (mserv and air19 are the last)
 func oldWWDNote(res *wire.Result) string {
-	if res.Exit != nil || res.Summary == nil || len(res.Summary.Tail) == 0 {
+	if res.Exit != nil || res.StartedAt != nil || res.Summary == nil || len(res.Summary.Tail) == 0 {
 		return ""
 	}
 	quoted, ok := strings.CutPrefix(res.Summary.Tail[0], "args_invalid: package ")
