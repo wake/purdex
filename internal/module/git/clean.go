@@ -56,7 +56,7 @@ func cleanURL(s string) string {
 	if c, cut := clean(s, maxURL, 1); cut || c != s || !strings.HasPrefix(s, "https://") {
 		return ""
 	}
-	if u, err := url.Parse(s); err != nil || u.User != nil {
+	if u, err := url.Parse(s); err != nil || u.User != nil || u.Hostname() == "" { // a browser reads a host out of https:///
 		return ""
 	}
 	return s

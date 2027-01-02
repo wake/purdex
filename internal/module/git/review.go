@@ -96,9 +96,6 @@ func (ri remoteInfo) server() string {
 // cached runs fn once per server+login+kind+owner/repo+branch at a time under a slot gh and tea share, and keeps the answer for
 // reviewTTL, errors too.
 func (m *Module) cached(ctx context.Context, ri remoteInfo, kind string, fn func() (any, error)) (any, error) {
-	if err := ctx.Err(); err != nil { // the caller left while origin or the logins were read: no lookup, no slot
-		return nil, err
-	}
 	key := strings.Join([]string{ri.provider, ri.server(), ri.login.name, kind, ri.owner + "/" + ri.repo, ri.branch}, "\x00")
 
 	m.mu.Lock()
@@ -110,6 +107,10 @@ func (m *Module) cached(ctx context.Context, ri remoteInfo, kind string, fn func
 	}
 	e := m.reviews[key]
 	if e == nil {
+		if err := ctx.Err(); err != nil { // the caller left while origin or the logins were read: no lookup, no slot
+			m.mu.Unlock()
+			return nil, err
+		}
 		if m.gate.admit(ri.server(), 0) != nil { // paused: answered at once, not queued for a slot
 			m.mu.Unlock()
 			return nil, errRateLimited

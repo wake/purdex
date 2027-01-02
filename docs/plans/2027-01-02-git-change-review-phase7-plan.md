@@ -59,7 +59,7 @@ spec：`docs/specs/2026-12-21-git-change-review-spec.md` §6「第 7 期，Gitea
 
 沿用第 5、6 期的規則（stderr 不記 log、origin 原始網址不進 log 與回應、只給管理權杖、外部文字清過才回、不寫檔）。另外：
 
-1. **只執行兩種指令**：`tea logins ls --output json`，以及 `tea api -i --login <名稱> <路徑>`。路徑只有下面五種，都是 GET，不帶 `-X`、`-f`、`-F`、`-d`、`-H`、`-o`。不執行 `tea login`。
+1. **只執行兩種指令**：`tea logins ls --output json`，以及 `tea api -i --login <名稱> <完整網址>`（給完整網址，登入改指別台時 `tea` 會拒絕）。路徑只有下面五種，都是 GET，不帶 `-X`、`-f`、`-F`、`-d`、`-H`、`-o`。不執行 `tea login`。
 2. 工作目錄是 `/`（`tea` 會從所在目錄的 repo 猜登入）。環境照 `ghEnv` 的清法，再拿掉所有 `GITEA_` 開頭的變數（`tea` 會讀環境變數裡的登入；`--login` 的優先順序更高，這是第二層）。沒有 stdin。
 3. **stderr 有回應標頭，可能含 cookie**：只在記憶體裡取狀態碼與 `Retry-After`，其餘丟掉。標頭的順序是隨機的，現有的 500 bytes 上限會切到，這個呼叫用 16 KiB。登入名稱與帳號也不進 log。
 4. `tea` 的登入是 OAuth 而且快到期時，它會自己更新權杖並寫回自己的設定。這是 `tea` 的行為，daemon 不碰。
@@ -143,7 +143,7 @@ check 的歸類（推論，依 v28.4.0 原始碼；同一個 `context` 伺服器
 
 - `limitedUntil` 改成以伺服器為鍵；Gitea 的鍵是登入的 `url`，所以 ssh 與 https 的 origin 算同一台，換帳號也不會重新算。
 - **放行只有一個地方**：`admit(server)` 在同一把鎖裡檢查暫停、檢查並扣掉每分鐘的額度，回可或不可。每次啟動 `tea api` 前都要過，不看是哪個功能呼叫的。
-- `get` 一認出 429 就在同一把鎖裡記下暫停，不等整個查詢回來。已經啟動的另一個（最多一個）擋不下來。
+- `get` 一認出 429 就在同一把鎖裡記下暫停，不等整個查詢回來。已經放行或啟動的另一個（最多一個）擋不下來。
 - `execstat` 標籤：`tea.logins`、`tea.pulls`、`tea.status`、`tea.reviews`、`tea.comments`。
 
 測試：Gitea 被限流不影響 `gh`，反過來也是；兩台伺服器同名的 repo、同一台換帳號都不共用結果；review 與 feedback 同時搶最後一個額度只有一個過；ssh 與 https 的 origin 共用額度與暫停；等名額期間收到 429 就不啟動；`Retry-After` 是秒數、日期、過大、過小、沒有；暫停期間不執行 `tea`；60 秒內第 13 次不啟動，視窗滑過後恢復；失敗後不重試；同一分支同時來兩個只查一次。時間用注入的時鐘，不睡。
@@ -193,6 +193,7 @@ check 的歸類（推論，依 v28.4.0 原始碼；同一個 `context` 伺服器
 - 28.4.0 沒有分支篩選：只看最新 50 個開著的與最近更新的 50 個。更舊的 PR 會顯示成沒有 PR。程式裡標 `shortcut:`。
 - 超過 50 個 check 時只算前 50 個；超過 50 個 review 時只拿得到最舊的 50 個，「最新 5 個」是從這 50 個裡取的，漏掉的不算在 `threads_omitted`。
 - 過時的留言分不出來。
+- 429 要等那個 `tea` 結束才看得到（最多 15 秒）；這段時間另一個查詢仍可能送出請求，由每分鐘上限擋著。
 - 從別的 fork 開的 PR 不算，與 GitHub 相同。
 - 走反向代理子路徑的 Gitea（`https://host/git/o/r`）：https 的 origin 有三段路徑，現有的 `parseRemote` 不收，回 `remote_unsupported`。ssh 的 origin 可以用。
 - 舊版 App 搭新 daemon 時仍會跟著清單重查，由 60 秒快取與總上限擋著。

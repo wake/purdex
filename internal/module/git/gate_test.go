@@ -235,7 +235,7 @@ func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 func TestCached_ACallerThatLeftStartsNothing(t *testing.T) {
 	m := newModule(fakePanes{}, &fakeWorker{})
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	m.now = func() time.Time { cancel(); return time.Unix(1_000_000, 0) } // it leaves while the lock is held
 	_, err := m.cached(ctx, remoteInfo{provider: "github", owner: "o", repo: "r", branch: "b"}, "review", func() (any, error) { return nil, nil })
 	assert.ErrorIs(t, err, context.Canceled)
 	m.mu.Lock()
