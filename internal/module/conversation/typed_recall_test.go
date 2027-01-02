@@ -150,7 +150,10 @@ func TestRecall_RefusalsThatPressNothing(t *testing.T) {
 	}{
 		{"empty", "nothing_queued", nil, ""},
 		{"peer", "recall_unsupported", []string{queueRow("enqueue", "a"), queueRow("enqueue", `<cross-session-message from="x">hi</cross-session-message>`)}, ""},
-		{"hidden system", "recall_unsupported", []string{queueRow("enqueue", "a"), queueRow("enqueue", "<task-notification>x</task-notification>")}, ""},
+		{"peer only", "recall_unsupported", []string{queueRow("enqueue", `<cross-session-message from="x">hi</cross-session-message>`)}, ""},
+		{"system reminder", "recall_unsupported", []string{queueRow("enqueue", "a"), queueRow("enqueue", "<system-reminder>r</system-reminder>")}, ""},
+		{"notice and reminder", "recall_unsupported", []string{queueRow("enqueue", "a"), queueRow("enqueue", noticeText), queueRow("enqueue", "<system-reminder>r</system-reminder>")}, ""},
+		{"notices only", "nothing_queued", []string{queueRow("enqueue", noticeText), queueRow("enqueue", noticeText)}, ""},
 		{"input not empty", "input_not_empty", []string{queueRow("enqueue", "a")}, "my draft"},
 	}
 	for _, c := range cases {
@@ -397,6 +400,7 @@ func TestRecall_LedgerIsBoundToTheSession(t *testing.T) {
 	re.mod.td.sessions = tTwoSessions{tInst}
 	re.popped = "a-private"
 	re.ok(t, re.recall("r1"), "a-private")
+	appendRows(t, re.path, queueRow("popAll", "a-private"), queueRow("enqueue", "b-own")) // same conversation: the pop is written
 	re.popped = "b-own"
 	b := `{"client_msg_id":"r1","expected_tmux_instance":"` + tInst + `"}`
 	w := re.post("/api/sessions/"+tCode+"b/recall", b)
@@ -446,4 +450,76 @@ func TestRecall_ValidationAndGeneration(t *testing.T) {
 	if re.keys.n() != 0 {
 		t.Fatal("a refused request pressed keys")
 	}
+}
+
+const noticeText = "<task-notification>x</task-notification>"
+
+// #4672: Up pops the person's messages and leaves task notifications queued.
+func TestRecall_TaskNotificationsDoNotBlock(t *testing.T) {
+	n, a, b := queueRow("enqueue", noticeText), queueRow("enqueue", "a"), queueRow("enqueue", "b")
+	for name, c := range map[string]struct {
+		rows  []string
+		texts []string
+	}{
+		"before":  {[]string{n, a}, []string{"a"}},
+		"after":   {[]string{a, n}, []string{"a"}},
+		"between": {[]string{a, n, b}, []string{"a", "b"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			re := newRecallEnv(t, c.rows...)
+			re.popped = strings.Join(c.texts, "\n")
+			w := re.recall("")
+			re.ok(t, w, re.popped)
+			got := recalledOf(t, w.Body.Bytes())
+			if re.upCount() != 1 || got == nil || len(*got) != len(c.texts) {
+				t.Fatalf("Up %d, recalled %s", re.upCount(), w.Body.String())
+			}
+			for i, r := range *got {
+				if r.Text != c.texts[i] {
+					t.Fatalf("recalled %+v", *got)
+				}
+			}
+		})
+	}
+}
+
+func TestRecall_MismatchBesideANoticeClearsNothing(t *testing.T) {
+	re := newRecallEnv(t, queueRow("enqueue", noticeText), queueRow("enqueue", "a"))
+	re.popped = "something else"
+	errOf(t, re.recall(""), 409, "recall_mismatch")
+	if len(re.comp.clears()) != 0 || re.comp.now() != "something else" {
+		t.Fatalf("clears %q input %q", re.comp.clears(), re.comp.now())
+	}
+}
+
+// cutRows is a queue that may be missing rows (it overflowed, then drained below the cap) and now holds `contents`.
+func cutRows(contents ...string) []string {
+	var rows []string
+	for i := 0; i <= ccnorm.MaxQueueEntries; i++ {
+		rows = append(rows, queueRow("enqueue", "filler"))
+	}
+	rows = append(rows, queueRow("popAll", "no such text")) // takes every user entry
+	for _, c := range contents {
+		rows = append(rows, queueRow("enqueue", c))
+	}
+	return rows
+}
+
+// A lost row may have been anything, so the notices' exemption does not apply to a cut queue.
+func TestRecall_ACutQueueWithHiddenEntriesIsUnsupported(t *testing.T) {
+	for name, rows := range map[string][]string{"user and notice": cutRows("a", noticeText), "notice only": cutRows(noticeText)} {
+		t.Run(name, func(t *testing.T) {
+			re := newRecallEnv(t, rows...)
+			re.popped = "a"
+			errOf(t, re.recall(""), 409, "recall_unsupported")
+			if re.keys.n() != 0 {
+				t.Fatal("nothing may be pressed")
+			}
+		})
+	}
+	t.Run("user only", func(t *testing.T) {
+		re := newRecallEnv(t, cutRows("a")...)
+		re.popped = "a"
+		re.ok(t, re.recall(""), "a")
+	})
 }
