@@ -1,8 +1,11 @@
 package queue
 
 import (
-	"bufio"
+	"context"
+	"database/sql"
+	"errors"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -10,48 +13,62 @@ import (
 	"github.com/wake/purdex/internal/wwd/wire"
 )
 
-// A job whose dependencies would not install comes back with one line that quotes what the install printed (jobexec.prepareDeps), in the
-// summary's tail and again as the log. The worker masks it, but one from before it did sends the credentials of a URL as they came, so
-// the line is masked here too before it is kept. Everything else a worker sends is the output of the job, and is kept as it is.
+// A job whose dependencies would not install comes back unstarted, with one line that quotes what the install printed
+// (jobexec.prepareDeps), in the summary's tail and again as the log. The worker masks it, but one from before it did sends the
+// credentials of a URL as they came, so the line is masked here too before it is kept. What a job that ran printed is kept as it is.
 const (
 	installFailed = "deps_install_failed: "
-	installSaid   = " in a row on this host: " // what the install printed follows; before it is the key, which is no secret
+	installSaid   = " in a row on this host" // what the install printed follows; before it is the key, which is no secret
+	// oldCut is how much of the end of the output such a worker sends; it cut first, so the first word may be the rest of a URL's password.
+	oldCut = 400
 )
+
+var cutUserinfo = regexp.MustCompile(`^[^/\s]*@`)
 
 func maskRejection(line string) string {
 	if !strings.HasPrefix(line, installFailed) {
 		return line
 	}
-	if head, said, ok := strings.Cut(line, installSaid); ok {
-		return head + installSaid + redact.Text(said)
+	head, said, ok := strings.Cut(line, installSaid)
+	if !ok {
+		return redact.Text(line)
 	}
-	return redact.Text(line)
+	if i := len(strings.TrimSuffix(said, "\n")) - oldCut; i >= 2 && said[i-2:i] == ": " {
+		said = said[:i] + cutUserinfo.ReplaceAllString(said[i:], redact.Mask+"@")
+	}
+	return head + installSaid + redact.Text(said)
 }
 
-// maskSummary is s with its tail masked; the caller's own is not changed.
-func maskSummary(s *wire.Summary) *wire.Summary {
-	if s == nil {
-		return nil
+// maskSummary is the summary of a result as it is kept; the caller's own is not changed.
+func maskSummary(req wire.ResultRequest) *wire.Summary {
+	if req.Summary == nil || req.Exit != nil || req.StartedAt != nil {
+		return req.Summary
 	}
-	c := *s
-	c.Tail = slices.Clone(s.Tail)
-	for i, line := range c.Tail {
-		c.Tail[i] = maskRejection(line)
+	s := *req.Summary
+	s.Tail = slices.Clone(s.Tail)
+	for i, line := range s.Tail {
+		s.Tail[i] = maskRejection(line)
 	}
-	return &c
+	return &s
 }
 
-// maskLog is body with a log that is such a line masked; any other log is passed through unread. max is the cap on what was uploaded.
-func maskLog(body io.Reader, max int64) (io.Reader, error) {
-	br := bufio.NewReader(body)
-	if head, _ := br.Peek(len(installFailed)); string(head) != installFailed { // a body that broke says so again when it is read
-		return br, nil
+// maskLog is the log of a job as it is kept: that of a job that came back unstarted is read whole and masked, any other is passed
+// through. A worker sends the log of such a job after its result.
+func (q *Queue) maskLog(ctx context.Context, id string, body io.Reader) (io.Reader, error) {
+	var unstarted bool
+	err := q.db.QueryRowContext(ctx, `SELECT state = ? AND json_extract(result, '$.exit') IS NULL AND json_extract(result, '$.started_at') IS NULL
+		FROM jobs WHERE id = ?`, string(wire.StateFailed), id).Scan(&unstarted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
 	}
-	b, err := io.ReadAll(io.LimitReader(br, max+1))
+	if err != nil || !unstarted {
+		return body, err
+	}
+	b, err := io.ReadAll(io.LimitReader(body, q.maxLog+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(b)) > max {
+	if int64(len(b)) > q.maxLog {
 		return nil, ErrLogTooLarge
 	}
 	return strings.NewReader(maskRejection(string(b))), nil

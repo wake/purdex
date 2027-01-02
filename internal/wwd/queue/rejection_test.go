@@ -1,8 +1,10 @@
 package queue
 
 import (
+	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,12 +31,56 @@ func TestWhatAnOldWorkerSaysOfAFailedInstallIsKeptMasked(t *testing.T) {
 	assert.Equal(t, []string{reason}, sent.Tail, "the caller's own is not changed")
 }
 
-// The output of a job that ran is kept as the worker sent it.
-func TestTheOutputOfAJobThatRanIsKeptAsItCame(t *testing.T) {
-	line := "got https://u:p@example.invalid/x " + strings.Repeat("a1", 20)
+// An old worker cut the output to its last 400 bytes before anything was masked: the word the cut went through may be the rest of a
+// password, with no scheme before it.
+func TestTheWordAnOldWorkerCutIsMasked(t *testing.T) {
+	head := "deps_install_failed: the dependencies (key k) failed to install 2 times in a row on this host: install go.sum: exit status 1: "
+	cut := "do-not-leak@example.invalid/x.git: 403 pkg@1.2.3 "
+	cut += strings.Repeat("y", 400-len(cut))
+	got := maskRejection(head + cut)
+	assert.NotContains(t, got, "do-not-leak")
+	assert.Contains(t, got, head+"[redacted]@example.invalid/x.git: 403 pkg@1.2.3 yyy")
+	whole := head + "pkg@1.2.3 is not in the registry"
+	assert.Equal(t, whole, maskRejection(whole), "a text that was not cut has no such word")
+}
+
+// The refusal of a key that failed a moment ago quotes nothing: its key stays.
+func TestTheKeyOfAnInstallNotTriedAgainStays(t *testing.T) {
+	line := "deps_install_failed: the dependencies (key " + strings.Repeat("a1", 32) + ") failed to install 2 times in a row on this host; not tried again before 12:00:00"
+	assert.Equal(t, line, maskRejection(line))
+}
+
+// brokenOnce tells of the break once and then reads as an end.
+type brokenOnce struct{ step int }
+
+func (r *brokenOnce) Read(p []byte) (int, error) {
+	r.step++
+	switch r.step {
+	case 1:
+		return copy(p, "deps"), nil
+	case 2:
+		return 0, io.ErrUnexpectedEOF
+	}
+	return 0, io.EOF
+}
+
+// An upload that broke is not kept as if it were whole, whichever job it is of.
+func TestABrokenLogOfARejectionIsNotKept(t *testing.T) {
 	f := newFixture(t)
 	id, c := f.running(t)
-	_, err := f.q.Result(bg, id, wire.ResultRequest{ClaimID: c.ClaimID, State: wire.StateFailed, Summary: &wire.Summary{Failures: []wire.Failure{}, Tail: []string{line}}})
+	_, err := f.q.Result(bg, id, wire.ResultRequest{ClaimID: c.ClaimID, State: wire.StateFailed})
+	require.NoError(t, err)
+	require.NoError(t, f.putLog(t, id, c.ClaimID, "complete\n"))
+	require.ErrorIs(t, f.q.PutLog(bg, id, c.ClaimID, &brokenOnce{}), io.ErrUnexpectedEOF)
+	assert.Equal(t, "complete\n", f.readLog(t, id))
+}
+
+// The output of a job that ran is kept as the worker sent it, even when it reads like a rejection.
+func TestTheOutputOfAJobThatRanIsKeptAsItCame(t *testing.T) {
+	line := "deps_install_failed: https://u:p@example.invalid/x " + strings.Repeat("a1", 20)
+	f := newFixture(t)
+	id, c := f.running(t)
+	_, err := f.q.Result(bg, id, wire.ResultRequest{ClaimID: c.ClaimID, State: wire.StateFailed, Exit: new(int), StartedAt: new(time.Time), Summary: &wire.Summary{Failures: []wire.Failure{}, Tail: []string{line}}})
 	require.NoError(t, err)
 	require.NoError(t, f.putLog(t, id, c.ClaimID, line+"\n"))
 	assert.Equal(t, []string{line}, f.get(t, id).Result.Summary.Tail)
@@ -47,5 +93,7 @@ func TestARejectionOverTheCapIsRefused(t *testing.T) {
 	body := "deps_install_failed: https://" + strings.Repeat("x", 100) + "@example.invalid"
 	f.q.maxLog = int64(len(body)) - 1
 	id, c := f.running(t)
+	_, err := f.q.Result(bg, id, wire.ResultRequest{ClaimID: c.ClaimID, State: wire.StateFailed})
+	require.NoError(t, err)
 	assert.ErrorIs(t, f.putLog(t, id, c.ClaimID, body), ErrLogTooLarge)
 }
