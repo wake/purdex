@@ -71,7 +71,8 @@ var builtins = map[Where][]string{
 // Allowed is the part of the CLI's list that may be sent, in its order. Aliases stay for searching only.
 func Allowed(cmds []Command, where Where) []Command {
 	// every name of a blocked built-in: which one the CLI runs when a custom command has the same name was not measured
-	blocked := map[string]bool{}
+	// model and effort have their own control, whatever the list says
+	blocked := map[string]bool{"model": true, "effort": true}
 	for _, c := range cmds {
 		if c.Builtin && !slices.Contains(builtins[where], c.Name) {
 			blocked[c.Name] = true

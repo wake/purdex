@@ -65,6 +65,8 @@ func TestAllowed(t *testing.T) {
 		{Name: "a.b"},
 		{Name: "usage"}, // another name of the blocked cost
 		{Name: "cost"},
+		{Name: "model"}, // the built-in is not in this list
+		{Name: "effort"},
 		{Name: ""},
 	}
 	names := func(w Where) (out []string) {
