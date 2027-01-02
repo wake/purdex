@@ -181,6 +181,9 @@ func (s *Service) register(ctx context.Context, req wire.LocalRunRequest) (wire.
 			s.mu.Unlock()
 		}
 	}()
+	s.waiters.mu.Lock()
+	placed := sync.OnceFunc(s.waiters.mu.Unlock)
+	defer placed()
 	if keys := s.waiters.ahead(req.Waiter, req.Locks, s.Now()); len(keys) > 0 {
 		s.waiters.refused(req.Waiter, req.Locks, s.Now())
 		return wire.LocalRunResponse{}, http.StatusConflict, s.waitedFor(req.Locks, keys)
@@ -188,17 +191,17 @@ func (s *Service) register(ctx context.Context, req wire.LocalRunRequest) (wire.
 	owner := fmt.Sprintf("%s%d", provisionalPrefix, s.seq.Add(1))
 	var resp wire.LocalRunResponse
 	hold, err := s.Locks.Acquire(owner, req.Locks, func() error {
+		s.waiters.done(req.Waiter) // the keys are taken: who comes now meets them, and nobody waits for the queue to write
+		placed()
 		var rerr error
 		resp, rerr = s.Queue.RecordLocal(ctx, req, s.Worker)
 		return rerr
 	})
 	var busy *locks.BusyError
-	if errors.As(err, &busy) {
+	switch {
+	case errors.As(err, &busy):
 		s.waiters.refused(req.Waiter, req.Locks, s.Now())
 		return wire.LocalRunResponse{}, http.StatusConflict, err
-	}
-	s.waiters.done(req.Waiter) // not before the keys are taken: until then it holds the later ones back
-	switch {
 	case err != nil:
 		return wire.LocalRunResponse{}, http.StatusServiceUnavailable, fmt.Errorf("the queue could not record the run: %w", err)
 	}

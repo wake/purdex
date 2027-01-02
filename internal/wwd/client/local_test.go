@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/wake/purdex/internal/wwd/wire"
@@ -69,6 +70,32 @@ func TestRegisterLocal_ALockConflictCarriesTheKeys(t *testing.T) {
 	}
 	if got := lb.Held(); got != "tmux (held by j_01), port:7860 (held by j_02)" {
 		t.Fatalf("Held = %q", got)
+	}
+}
+
+// The refusal is read whole, however long the keys are: a body cut for display would not decode, and the caller would stop waiting.
+func TestRegisterLocal_ALongRefusalIsStillARefusal(t *testing.T) {
+	long := strings.Repeat("k", 5000)
+	for _, holders := range [][]wire.LockHolder{nil, {{Key: long, Job: "j_01"}}} {
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /v1/local-runs", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusConflict)
+			writeJSON(w, wire.LocksBusy{Reason: wire.LocksBusyReason, Keys: []string{long}, Holders: holders})
+		})
+		_, err := New(fakeWWD(t, mux)).RegisterLocal(context.Background(), wire.LocalRunRequest{})
+		var lb *LocksBusyError
+		if !errors.As(err, &lb) || len(lb.Keys) != 1 || lb.Keys[0] != long {
+			t.Fatalf("holders %d: not a *LocksBusyError with the key: %.80v", len(holders), err)
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/local-runs", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, long, http.StatusConflict)
+	})
+	_, err := New(fakeWWD(t, mux)).RegisterLocal(context.Background(), wire.LocalRunRequest{})
+	var se *StatusError
+	if !errors.As(err, &se) || len(se.Body) != 200 {
+		t.Fatalf("what is shown is not cut: %.80v", err)
 	}
 }
 

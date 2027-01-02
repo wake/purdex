@@ -82,7 +82,7 @@ func (c *Client) sendRaw(ctx context.Context, method, path string, q url.Values,
 		if len(msg) > 200 {
 			msg = msg[:200]
 		}
-		return nil, &StatusError{Code: resp.StatusCode, Body: msg}
+		return nil, &StatusError{Code: resp.StatusCode, Body: msg, full: raw}
 	}
 	if int64(len(raw)) > limit {
 		return nil, fmt.Errorf("%w: the answer is over %d bytes: %w", ErrBadResponse, limit, ErrTooLarge)

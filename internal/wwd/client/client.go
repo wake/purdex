@@ -38,7 +38,8 @@ var (
 // StatusError is a non-200 answer of wwd.
 type StatusError struct {
 	Code int
-	Body string
+	Body string // what is shown: the start of the answer
+	full []byte // the whole answer, for who decodes it
 }
 
 func (e *StatusError) Error() string { return fmt.Sprintf("wwd answered %d: %s", e.Code, e.Body) }

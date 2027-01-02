@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -248,6 +249,50 @@ func TestARegistrationThatFailsGivesItsPlaceUp(t *testing.T) {
 	l.want("a", http.StatusServiceUnavailable, "go")
 	q.err = nil
 	l.want("b", ok, "go")
+}
+
+// Looking at the places, taking the lock and being given a place are one step: a caller that is between them when the lock is freed would
+// take it from the one that waits. Each of the others asks once, so each is told to wait: the lock is held, or a is in front. They ask for
+// very many keys, which are sorted on the way to the lock table: that makes the middle long enough to be met.
+func TestACallerInTheMiddleOfAskingDoesNotOvertakeAWaiter(t *testing.T) {
+	req, err := wire.Decode[wire.LocalRunRequest](request(t, "go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	many := []string{"go"}
+	for i := range 20_000 {
+		many = append(many, fmt.Sprint("k", (i*7919)%20_000))
+	}
+	for round := range 24 {
+		l := newLane(t, &fakeQueue{})
+		h := l.hold("go")
+		ask := func(name string, keys []string) int {
+			r := req
+			r.Waiter, r.Locks = name, keys
+			_, code, _ := l.s.Register(t.Context(), r)
+			return code
+		}
+		var wg sync.WaitGroup
+		var overtook atomic.Int32
+		for i := range 4 {
+			wg.Go(func() {
+				if ask(fmt.Sprint("b", i), many) == ok {
+					overtook.Add(1)
+				}
+			})
+		}
+		for range round % 8 { // a comes at another moment of their asking in every round
+			_ = locks.ValidateKeys(many[:10_000])
+		}
+		if code := ask("a", []string{"go"}); code != busy {
+			t.Fatalf("a: %d while the lock is held", code)
+		}
+		h.Release()
+		wg.Wait()
+		if n := overtook.Load(); n != 0 {
+			t.Fatalf("round %d: %d callers took the lock from a waiter", round, n)
+		}
+	}
 }
 
 func TestManyWaitersAtOnceAllGetTheLockOnce(t *testing.T) {

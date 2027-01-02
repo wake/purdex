@@ -1,7 +1,6 @@
 package localruns
 
 import (
-	"slices"
 	"sync"
 	"time"
 
@@ -22,7 +21,9 @@ const (
 	maxWaiterName = 64
 )
 
-// waiters is who waits for which locks, in the order they were first refused. The zero value is ready to use.
+// waiters is who waits for which locks, in the order they were first refused. The zero value is ready to use. mu is held from the look at
+// the places until the keys are taken or the refusal has its place (register), so that nobody gets in between. Under it the lock table's own
+// lock is taken, never the service's.
 type waiters struct {
 	mu   sync.Mutex
 	seq  uint64
@@ -31,19 +32,17 @@ type waiters struct {
 
 type waiter struct {
 	seq    uint64 // the order; given here and never by the caller
-	keys   []string
+	keys   map[string]struct{}
 	seen   time.Time // the last question: says whether it is still there, and nothing about the order
 	noSlot bool      // the last answer was "no slot": it could not use the lock now, so it holds nobody back
 }
 
 // ahead is the keys of keys that someone who came before id, and is still asking, waits for. A caller with no name, or that found no
-// place, is not held back.
+// place, is not held back. w.mu is held.
 func (w *waiters) ahead(id string, keys []string, now time.Time) []string {
 	if id == "" {
 		return nil
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	w.forget(now)
 	me := w.byID[id]
 	if me == nil && len(w.byID) >= maxWaiters {
@@ -52,7 +51,7 @@ func (w *waiters) ahead(id string, keys []string, now time.Time) []string {
 	var out []string
 	for _, k := range keys {
 		for _, o := range w.byID {
-			if o != me && (me == nil || o.seq < me.seq) && !o.noSlot && now.Sub(o.seen) <= waiterActive && slices.Contains(o.keys, k) {
+			if _, wants := o.keys[k]; wants && o != me && (me == nil || o.seq < me.seq) && !o.noSlot && now.Sub(o.seen) <= waiterActive {
 				out = append(out, k)
 				break
 			}
@@ -61,13 +60,11 @@ func (w *waiters) ahead(id string, keys []string, now time.Time) []string {
 	return out
 }
 
-// refused keeps the place of id, which was told that a lock is busy, or gives it the last one.
+// refused keeps the place of id, which was told that a lock is busy, or gives it the last one. w.mu is held.
 func (w *waiters) refused(id string, keys []string, now time.Time) {
 	if id == "" {
 		return
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	w.forget(now)
 	me := w.byID[id]
 	if me == nil {
@@ -81,7 +78,10 @@ func (w *waiters) refused(id string, keys []string, now time.Time) {
 		me = &waiter{seq: w.seq}
 		w.byID[id] = me
 	}
-	me.keys, me.seen, me.noSlot = keys, now, false
+	me.keys, me.seen, me.noSlot = make(map[string]struct{}, len(keys)), now, false
+	for _, k := range keys {
+		me.keys[k] = struct{}{}
+	}
 }
 
 // refusedSlot keeps the place of id, if it has one, without holding anyone back.
@@ -94,12 +94,8 @@ func (w *waiters) refusedSlot(id string, now time.Time) {
 	}
 }
 
-// done gives the place of id up: it has its locks, or an answer it does not ask again after.
-func (w *waiters) done(id string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	delete(w.byID, id)
-}
+// done gives the place of id up: it has its locks. w.mu is held.
+func (w *waiters) done(id string) { delete(w.byID, id) }
 
 // forget drops the places nobody came back for. w.mu is held.
 func (w *waiters) forget(now time.Time) {

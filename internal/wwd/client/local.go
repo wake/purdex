@@ -66,12 +66,12 @@ func (c *Client) RegisterLocal(ctx context.Context, req wire.LocalRunRequest) (w
 	if err != nil {
 		var se *StatusError
 		if errors.As(err, &se) && se.Code == http.StatusConflict {
-			if b, derr := wire.DecodeLenient[wire.LocksBusy]([]byte(se.Body)); derr == nil {
+			if b, derr := wire.DecodeLenient[wire.LocksBusy](se.full); derr == nil {
 				return wire.LocalRunResponse{}, &LocksBusyError{Keys: b.Keys, Holders: b.Holders}
 			}
 		}
 		if errors.As(err, &se) && se.Code == http.StatusTooManyRequests {
-			if b, derr := wire.DecodeLenient[wire.SlotBusy]([]byte(se.Body)); derr == nil {
+			if b, derr := wire.DecodeLenient[wire.SlotBusy](se.full); derr == nil {
 				return wire.LocalRunResponse{}, &SlotBusyError{Slot: b.Slot, Reasons: b.Reasons}
 			}
 		}
