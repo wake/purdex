@@ -113,20 +113,24 @@ func TestRemote_NoOriginInLog(t *testing.T) {
 	assert.Contains(t, buf.String(), "[git] remote: exit", "that it failed is still logged")
 }
 
-// A real git that refuses the address prints it, with only the password hidden; a token often sits in the user name.
-func TestRemote_RefusedOriginNotInLog(t *testing.T) {
-	d := newRepo(t)
-	write(t, d, "a", "1\n")
-	commitAll(t, d, "x")
-	gitIn(t, d, "remote", "add", "origin", "https://FAKE-TOKEN-do-not-leak:x@git.example.invalid/o/r")
-	gitIn(t, d, "config", "transfer.credentialsInUrl", "die")
+// What git says may hold origin's address: `remote get-url` under transfer.credentialsInUrl=die, any other one under trace2.configParams
+// (the filter query exits 1 on most repos). Both print it with only the password hidden, and a token often sits in the user name.
+func TestRun_WhatAFailedGitSaidIsNotLogged(t *testing.T) {
 	var buf bytes.Buffer
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	r := fakeGit(t, `echo "fatal: URL 'https://FAKE-TOKEN-do-not-leak:<redacted>@git.example.invalid/o/r' uses plaintext credentials" >&2
+case "$*" in *get-regexp*) exit 1;; esac
+exit 128`)
 
-	_, err := remoteOf(t, d)
+	_, err := r.remote(context.Background(), &repo{root: t.TempDir()})
 	require.ErrorIs(t, err, errNoRemote)
+	env, err := r.localFilterEnv(context.Background(), t.TempDir())
+	require.NoError(t, err, "exit 1 is still no filter")
+	assert.Empty(t, env)
+
 	assert.NotContains(t, buf.String(), "FAKE-TOKEN")
 	assert.NotContains(t, buf.String(), "git.example.invalid")
 	assert.Contains(t, buf.String(), "[git] remote: exit 128")
+	assert.Contains(t, buf.String(), "[git] config: exit 1")
 }

@@ -19,7 +19,6 @@ import (
 const (
 	maxOutput    = 8 << 20
 	maxStderrLog = 500
-	tagRemote    = "remote" // the one git that reads origin's address
 )
 
 var (
@@ -29,7 +28,7 @@ var (
 	errNotRepo     = errors.New("git: not a repository")
 )
 
-// gitError is a git that ran and failed; stderr is never kept on it (it only goes to the log).
+// gitError is a git that ran and failed; stderr is never kept on it, nor logged.
 type gitError struct{ exit int }
 
 func (e *gitError) Error() string { return "git: exit " + strconv.Itoa(e.exit) }
@@ -103,10 +102,8 @@ func (r runner) run(ctx context.Context, tag, dir string, extraEnv []string, arg
 	case errors.Is(err, errNoExe):
 		return nil, errNoGit
 	case errors.As(err, &ee):
-		if s := strings.TrimSpace(string(stderr)); tag == tagRemote {
-			log.Printf("[git] %s: exit %d", tag, ee.ExitCode()) // what it said may hold origin's address (transfer.credentialsInUrl=die)
-		} else if s != "" {
-			log.Printf("[git] %s: exit %d: %s", tag, ee.ExitCode(), s)
+		if len(bytes.TrimSpace(stderr)) > 0 { // only that it said something: the text may hold origin's address, a token in it
+			log.Printf("[git] %s: exit %d", tag, ee.ExitCode())
 		}
 		return nil, &gitError{exit: ee.ExitCode()}
 	case err == errTimeout, err == errOutputLimit, errors.Is(err, context.Canceled):
