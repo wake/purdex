@@ -16,6 +16,12 @@ export class WindowManager {
   private loadedUrls = new WeakMap<BrowserWindow, string>()
   private pendingUrls = new WeakMap<BrowserWindow, string>()
   private onWindowClosed?: (win: BrowserWindow) => void
+  private onPageGone?: (win: BrowserWindow) => void
+
+  /** The App page of `win` crashed, or the next one (a reload) has taken over. */
+  setOnPageGone(cb: (win: BrowserWindow) => void): void {
+    this.onPageGone = cb
+  }
 
   setOnWindowClosed(cb: (win: BrowserWindow) => void): void {
     this.onWindowClosed = cb
@@ -72,8 +78,12 @@ export class WindowManager {
 
     win.webContents.on('render-process-gone', (_event, details) => {
       console.error(`[WindowManager] renderer crashed: ${details.reason}`)
-      if (!win.isDestroyed()) this.loadSPA(win)
+      if (win.isDestroyed()) return
+      this.onPageGone?.(win)
+      this.loadSPA(win)
     })
+    // Every way to reload, once it has worked: not raised by sub-frames, routing or a load that failed.
+    win.webContents.on('did-navigate', () => this.onPageGone?.(win))
 
     win.on('closed', () => {
       for (const h of pendingHandlers) ipcMain.removeListener('spa:ready', h)

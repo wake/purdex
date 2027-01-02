@@ -392,6 +392,14 @@ export class BrowserViewManager {
     return getMetrics(this.views, this.snapshots)
   }
 
+  /** The App page that placed these is gone: the next one asks for what it shows, and finds the page as it was left. */
+  backgroundForWindow(win: BrowserWindow): void {
+    const left = [...this.views.values()].filter((entry) => entry.window === win && entry.state === 'active')
+    // Over the background count the oldest go; a page kept for a tab out of sight (placed off-screen) before one on show.
+    for (const entry of left) if (entry.view.getBounds().x >= 0) entry.lastActiveAt = Date.now()
+    for (const entry of left) this.background(entry.paneId)
+  }
+
   cleanupForWindow(win: BrowserWindow): void {
     for (const [paneId, snapshot] of this.snapshots) if (snapshot.window === win && this.snapshots.delete(paneId)) this.downloads.forget(paneId)
     for (const [paneId, entry] of this.views) {

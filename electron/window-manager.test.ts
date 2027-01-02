@@ -110,3 +110,34 @@ describe('WindowManager guards every window', () => {
     expect(blocked(c, DEV + '/')).toBe(false)
   })
 })
+
+describe('WindowManager tells when the page of a window is gone', () => {
+  const setup = () => {
+    created.length = 0
+    const calls: string[] = []
+    const wm = new WindowManager()
+    wm.setOnPageGone((win) => { calls.push(win === wins[0] ? 'gone 0' : 'gone 1') })
+    const wins = [wm.createWindow(), wm.createWindow()]
+    for (const [i, c] of created.entries()) c.loadURL.mockImplementation(async () => { calls.push(`load ${i}`) })
+    const emit = (i: number, event: string) => {
+      for (const [name, fn] of created[i].on.mock.calls) if (name === event) fn({}, { reason: 'crashed' })
+    }
+    return { calls, emit }
+  }
+
+  it('a crash: first the word, then the reload, and only for that window', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { calls, emit } = setup()
+    emit(0, 'render-process-gone')
+    expect(calls).toEqual(['gone 0', 'load 0'])
+  })
+
+  it('a reload: once the next document has taken over', () => {
+    const { calls, emit } = setup()
+    emit(1, 'did-start-navigation')
+    emit(1, 'did-navigate-in-page')
+    expect(calls).toEqual([])
+    emit(1, 'did-navigate')
+    expect(calls).toEqual(['gone 1'])
+  })
+})
