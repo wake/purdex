@@ -29,12 +29,16 @@ const ofConversation = (conversation: string): Departed => {
   return d
 }
 
-/** Writes onto `d` what `entries` leaving their queue count for, with what else it owned (`owned`, `spent`). One never sent (`undo`, refused) counts for nothing; a `read` one only owns its item. */
+const neverSent = (e: QueueEntry): boolean => e.state === 'undo' || e.unsent === true || (e.state === 'failed' && !e.lost)
+/** Whether an entry leaving its queue is still one to compete: one never sent is not, a `read` one only owns its item. */
+export const competesAfterLeaving = (e: QueueEntry): boolean => !neverSent(e) && e.stage?.stage !== 'read'
+
+/** Writes onto `d` what `entries` leaving their queue count for, with what else it owned (`owned`, `spent`). */
 export function addLeft(d: Departed, entries: readonly QueueEntry[], owned: Iterable<string> = [], spent: readonly HeaderRow[] = []): void {
   for (const id of owned) d.owned.add(id)
   d.spent.push(...spent)
   for (const e of entries) {
-    if (e.state === 'undo' || e.unsent || (e.state === 'failed' && !e.lost)) continue
+    if (neverSent(e)) continue
     if (e.stage?.stage === 'read') { if (e.stage.item_id !== undefined) d.owned.add(e.stage.item_id); continue }
     // the row the daemon names is its own even if no header has shown the claim yet (the same pick as the covered row of a leaving entry)
     const at = e.stage?.queue_at ?? e.claimAt
@@ -70,11 +74,15 @@ export function answerDeparted(conversation: string, id: string, o: SendOutcome)
 /**
  * What the evidence says of those that left, as `setStages` does for the listed ones. One the daemon calls `read`, or an item carries the id of, stops
  * competing and its item is owned from then on; one whose id in use failed was not sent. Otherwise its newest stage is taken over, `recalled` too:
- * `recallAll` marks more than what came back.
+ * an older daemon marks every queued message so (`recallAll`), more than what came back; today's marks only what it took back and could pair.
  */
 export function settleDeparted(conversation: string, ev: LostEvidence): void {
   const d = departed.get(conversation)
-  if (!d) return
+  if (d) settleLeft(d, ev)
+}
+
+/** `settleDeparted` on any `Departed`: the copy of a window still open settles by the same rules. */
+export function settleLeft(d: Departed, ev: LostEvidence): void {
   d.entries = d.entries.filter((e) => {
     const item = ev.items.find((i): i is UserItem => i.type === 'user' && e.ids.includes((i as UserItem).client_msg_id ?? ''))
     const read = e.ids.map((id) => ev.stages[id]).find((s) => s?.stage === 'read')

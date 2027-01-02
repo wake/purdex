@@ -4,8 +4,9 @@ import { UNDO_MS, clearAllSendQueues, releaseSendQueues, retireSendQueues } from
 import { byId, deferred, fakeMain, held, heldEntry, openPage, st } from './send-queue-main-memory.fixture'
 import { departedOf, recordDeparted } from './send-queue-departed'
 import { terminalAdapter } from './terminal-adapter'
-import type { SubmitTarget } from './send'
+import type { SubmitTarget, SendPort } from './send'
 import { pinnedHostFetch } from '../host-api'
+import { outcomeMessage, type SendOutcome } from './send'
 
 vi.mock('../host-api', () => ({ pinnedHostFetch: vi.fn(), agentUploadToPath: vi.fn() }))
 
@@ -134,12 +135,55 @@ describe('the terminal\'s target', () => {
     expect(await after(() => { target = null })).toMatchObject({ path: '/api/sessions/c1/submit', expected_tmux_instance: 'i1' })
   })
 
+  it.each([[249, false], [251, true]])('after a wait of %i ms with the queue still there, asks for the same session: %s', async (ms, asked) => {
+    const w = await waiting({ port: port() })
+    await vi.advanceTimersByTimeAsync(ms)
+    w.reply.resolve(true)
+    await flush()
+    expect('expected_session_id' in sent()).toBe(asked)
+  })
+
   it('asks for the same session when the queue left during the wait', async () => {
     expect(await after(() => retireSendQueues(() => true))).toMatchObject({ expected_session_id: 's' })
   })
 
   it('sends what it sends today when the queue stayed', async () => {
     expect(await after(() => {})).not.toHaveProperty('expected_session_id')
+  })
+})
+
+describe('the pane\'s owner is not the conversation shown', () => {
+  /** A port of a pane whose daemon picked another Claude: a submit that asks for the same session is refused. */
+  function otherOwner() {
+    const submit = vi.fn(async (_text: string, _id: string, o?: { sameSession?: true }): Promise<SendOutcome> =>
+      o?.sameSession ? { kind: 'refused', reason: 'owner_changed', status: 409 } : { kind: 'handed', mode: 'fill' })
+    const port: SendPort = { submit, interrupt: async () => ({ kind: 'accepted' }) }
+    port.pin = () => port
+    return { port, submit }
+  }
+  async function after(ms: number) {
+    const o = otherOwner()
+    const w = await waiting({ port: o.port })
+    await vi.advanceTimersByTimeAsync(ms)
+    w.reply.resolve(true)
+    await flush()
+    return { ...w, submit: o.submit }
+  }
+
+  it('a short wait sends as it does today', async () => {
+    const w = await after(0)
+    expect(w.q.entries().map((e) => e.state)).toEqual(['sent'])
+  })
+
+  it('after a long wait the refusal leaves the message in the queue as failed, says why, and it can be sent again', async () => {
+    const w = await after(300)
+    const [e] = w.q.entries()
+    expect([e.id, e.state]).toEqual([w.id, 'failed'])
+    expect(outcomeMessage(e.outcome!).key).toBe('deck.send.refused.owner_changed')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(w.submit).toHaveBeenCalledTimes(1) // nothing resends it by itself
+    expect(w.q.entries()).toHaveLength(1)
+    expect(w.q.resend(w.id)).toBeTruthy()
   })
 })
 

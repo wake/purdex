@@ -1,6 +1,7 @@
 // spa/src/lib/conversations/send-queue-main-memory.ts — what was sent with no outcome known, kept in the MAIN PROCESS's memory (never on disk, never in a
 // log) so that a reloaded or reopened page reads it back (spec 2027-01-02-unresolved-sends §7). Per conversation: read once, then written whenever it
 // changes. Nothing here may throw into the send queue: a failure leaves the page as it is without this.
+import { generateId } from '../id'
 import { adoptDeparted, departedOf, revived, type Departed } from './send-queue-departed'
 import type { QueueEntry } from './send-queue-types'
 
@@ -12,12 +13,14 @@ const MAX_MESSAGES = 50
 const MAX_ID = 256
 const MAX_IDS = 32
 const MAX_TEXT = 1_000_000
+const MAX_OWNED = 500
+const MAX_SPENT = 100
 const NOTHING: HeldSends = { entries: [], owned: [], spent: [] }
 
 interface Memory {
   put: NonNullable<NonNullable<Window['electronAPI']>['putUnresolvedSends']>
-  /** What would be remembered if every queue of the conversation left now. */
-  sent: () => Departed
+  /** What would be remembered if every queue of the conversation left now; undefined: no message of it (the ordinary case). */
+  sent: () => Departed | undefined
   pending: boolean
   /** Resolved when the read is over, or after LOAD_WAIT_MS. */
   ready: Promise<void>
@@ -34,7 +37,9 @@ interface Memory {
 }
 
 const memories = new Map<string, Memory>()
-let pageId = crypto.randomUUID()
+let pageId: string | undefined
+// Made on first use, and not by `crypto.randomUUID`: an insecure origin (the dev page over HTTP) has none.
+const thisPage = (): string => (pageId ??= generateId())
 
 const isText = (s: unknown): boolean => typeof s === 'string' && s.length <= MAX_TEXT
 const isId = (s: unknown): boolean => typeof s === 'string' && s.length >= 1 && s.length <= MAX_ID
@@ -48,6 +53,7 @@ const sendable = (e: QueueEntry): boolean =>
   && optional(e.claimText, isText) && optional(e.mode, isMode)
   && optional(e.stage, () => isId(e.stage!.stage) && Number.isFinite(e.stage!.at) && optional(e.stage!.reason, isId) && optional(e.stage!.item_id, isId)
     && optional(e.stage!.mode, isMode) && optional(e.stage!.entered_at, Number.isFinite) && optional(e.stage!.queue_at, Number.isFinite))
+  && optional(e.lost, () => Number.isFinite(e.lost!.from) && Number.isFinite(e.lost!.at) && typeof e.lost!.sawQueued === 'boolean')
 
 /** The fields of the spec's table and no other: no draft, no attachment, nothing of the composer. */
 const pick = ({ id, ids, text, state, createdAt, undoUntil, startedAt, settledAt, handedAt, mode, matched, claimAt, claimText, stage, lost }: QueueEntry): HeldEntry =>
@@ -59,8 +65,8 @@ export function heldOf(sent: Departed): HeldSends {
   if (list.length === 0) return NOTHING // the main process deletes the part
   return {
     entries: list.map(pick),
-    owned: [...sent.owned].filter(isId),
-    spent: sent.spent.filter((r) => isText(r.text) && Number.isFinite(r.at)).map(({ text, at }) => ({ text, at })),
+    owned: [...sent.owned].filter(isId).slice(-MAX_OWNED),
+    spent: sent.spent.filter((r) => isText(r.text) && Number.isFinite(r.at)).slice(-MAX_SPENT).map(({ text, at }) => ({ text, at })),
   }
 }
 
@@ -74,7 +80,7 @@ function expire(conversation: string, m: Memory): void {
 
 function merge(conversation: string, m: Memory, parts: HeldPart[]): void {
   for (const { page, gone, held } of parts) {
-    const known = new Set([...m.sent().entries, ...m.others.entries].map((e) => e.id))
+    const known = new Set([...(m.sent()?.entries ?? []), ...m.others.entries].map((e) => e.id))
     for (const e of held.entries) m.readBack.add(e.id)
     if (gone) {
       adoptDeparted(conversation, held, known)
@@ -89,7 +95,7 @@ function merge(conversation: string, m: Memory, parts: HeldPart[]): void {
 }
 
 /** Reads the conversation, once per page. `loaded` is called when the read is over, after 2 s, and again if the reply comes later. */
-export function openMemory(conversation: string, sent: () => Departed, loaded: () => void): void {
+export function openMemory(conversation: string, sent: () => Departed | undefined, loaded: () => void): void {
   const api = window.electronAPI
   const take = api?.takeUnresolvedSends
   const put = api?.putUnresolvedSends
@@ -112,7 +118,7 @@ export function openMemory(conversation: string, sent: () => Departed, loaded: (
   const timer = setTimeout(over, LOAD_WAIT_MS)
   void (async () => {
     try {
-      const parts = await take(pageId, conversation)
+      const parts = await take(thisPage(), conversation)
       if (current() && parts) merge(conversation, m, parts)
     } catch {
       console.warn('[unresolved-sends] read failed') // no error object: it could carry message text
@@ -138,12 +144,13 @@ export function saveMemory(conversation: string): void {
   const failed = (): void => { m.written = undefined }
   try {
     expire(conversation, m)
-    const held = heldOf(m.sent())
+    const sent = m.sent()
+    const held = sent ? heldOf(sent) : NOTHING
     const content = JSON.stringify(held)
     if (content === m.written) return
     m.written = content
     const adopted = [...m.adopted]
-    m.reply = m.put(pageId, conversation, held, adopted).then((ok) => {
+    m.reply = m.put(thisPage(), conversation, held, adopted).then((ok) => {
       if (ok) for (const page of adopted) m.adopted.delete(page)
       else failed()
     }, failed)
@@ -168,5 +175,5 @@ export function storedBeforeSend(conversation: string): Promise<void> | undefine
 /** Tests only: what a reload does. */
 export function forgetMainMemory(): void {
   memories.clear()
-  pageId = crypto.randomUUID()
+  pageId = undefined
 }

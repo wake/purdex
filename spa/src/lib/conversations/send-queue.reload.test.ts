@@ -194,6 +194,21 @@ describe('what is read back', () => {
     expect(main.put.mock.calls.flatMap((c) => c[2].entries.map((e) => e.id))).not.toContain('a')
   })
 
+  it('a part of a window still open is settled by the same evidence: one read stops competing, and is not written', async () => {
+    seed(held([heldEntry('a')]), 'win')
+    main.live.add('win')
+    const p = openPage()
+    p.see({})
+    await flush()
+    await lostB(p)
+    const stages = byId(st('a', 'read', { item_id: 'ua' }))
+    p.q.reconcile([late()])
+    p.see(stages, { items: [late()] })
+    await flush()
+    expect(ids(p)).toEqual([])
+    expect(main.put.mock.calls.flatMap((c) => c[2].entries.map((e) => e.id))).not.toContain('a')
+  })
+
   it('`adopted` names only the gone parts of this read, until a write that says so', async () => {
     seed(held([heldEntry('a')]))
     seed(held([heldEntry('w')]), 'win')

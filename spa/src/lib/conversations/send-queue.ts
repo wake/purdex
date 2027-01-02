@@ -17,7 +17,7 @@ import { claimRows, coveredOf, ECHO_BEFORE_MS, nearest } from './send-queue-rows
 import type { Reset } from './send-refusal'
 import type { HeaderRow, HeldDraft, QueueEntry } from './send-queue-types'
 import { cutRowText, judgeQueue, restartMinute, slept, type LostEvidence } from './send-queue-lost'
-import { addLeft, clearDeparted, answerDeparted, conversationOf, departedOf, recordDeparted, settleDeparted, type Departed } from './send-queue-departed'
+import { addLeft, competesAfterLeaving, settleLeft, clearDeparted, answerDeparted, conversationOf, departedOf, recordDeparted, settleDeparted, type Departed } from './send-queue-departed'
 import { forgetMainMemory, heldElsewhere, memoryPending, openMemory, saveMemory, storedBeforeSend } from './send-queue-main-memory'
 import { SendNowIntent, type SendNowNotice } from './send-now-intent'
 import type { Stage, UserItem } from './types'
@@ -38,6 +38,8 @@ const HANDED_SEEN_MS = 10_000
 const STAGED_SEEN_MS = 60_000
 // A message the daemon reports `read` is in the transcript; the transcript frame is a moment behind, so the entry (shown without a mark) waits for its echo this long.
 export const READ_GRACE_MS = 5000
+// A longer wait for the write asks the daemon for the same session: old text is not typed into a new conversation, and a pane whose owner differs still sends.
+const PIN_CHECK_MS = 250
 
 /** When a `sent` entry that nothing shows turns `maybe`; undefined = time never does it. */
 function seenDeadline(e: QueueEntry): number | undefined {
@@ -409,7 +411,10 @@ export class SendQueue {
     // before `departedOf`: what was read back expires here
     const open = scope === undefined ? undefined : heldElsewhere(scope)
     // only on a live link: the stages held otherwise are an old connection's
-    if (scope !== undefined && this.evidence.live) settleDeparted(scope, this.evidence)
+    if (scope !== undefined && this.evidence.live) {
+      settleDeparted(scope, this.evidence)
+      if (open) settleLeft(open, this.evidence)
+    }
     const gone = scope === undefined ? undefined : departedOf(scope)
     // until the stored messages are read, who else may own an item or a row is not known: nothing is concluded, a row seen is still noted
     const ev = scope !== undefined && memoryPending(scope) ? { ...this.evidence, live: false } : this.evidence
@@ -503,6 +508,9 @@ export class SendQueue {
 
   addSent(d: Departed): void { addLeft(d, ...this.leftBehind()) }
 
+  /** Whether `addSent` would add a message, without gathering anything. */
+  hasSent(): boolean { return this.list.some((e) => e.id !== this.retry?.id && competesAfterLeaving(e)) }
+
   /** The queue leaves the registry: what it held still counts for its conversation. */
   depart(): void {
     if (this.conversation !== undefined) recordDeparted(this.conversation, ...this.leftBehind())
@@ -573,10 +581,11 @@ export class SendQueue {
     const stored = this.port.pin && this.conversation !== undefined ? storedBeforeSend(this.conversation) : undefined
     if (!stored) return submit(this.port, resent)
     const pinned = this.port.pin!() // where it goes is settled now, not when the wait is over
+    const since = this.now()
     void stored.then(() => {
       e.startedAt = this.now()
-      // the queue left during the wait: the pane may show another conversation by now, and this text must not reach it
-      submit(pinned, resent || this.disposed || this.retiredDone !== null)
+      // the queue left, or the wait was long: the pane may show another conversation by now, and this text must not reach it
+      submit(pinned, resent || this.disposed || this.retiredDone !== null || e.startedAt - since > PIN_CHECK_MS)
     })
   }
 
@@ -645,10 +654,12 @@ export class SendQueue {
 const queues = new Map<string, SendQueue>()
 
 /** What would be remembered if every queue of the conversation left now, with what already has. */
-function sentOf(conversation: string): Departed {
+function sentOf(conversation: string): Departed | undefined {
   const gone = departedOf(conversation)
+  const mine = [...queues].filter(([key]) => conversationOf(key) === conversation).map(([, q]) => q)
+  if (!gone?.entries.length && !mine.some((q) => q.hasSent())) return undefined
   const d: Departed = { entries: [...(gone?.entries ?? [])], owned: new Set(gone?.owned), spent: [...(gone?.spent ?? [])] }
-  for (const [key, q] of queues) if (conversationOf(key) === conversation) q.addSent(d)
+  for (const q of mine) q.addSent(d)
   return d
 }
 
