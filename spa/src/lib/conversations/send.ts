@@ -40,6 +40,8 @@ export interface SendPort {
   /** `sameSession`: the daemon refuses (owner_changed, nothing typed) when the pane shows another conversation than this port's. */
   submit(text: string, clientMsgId: string, o?: { sameSession?: true; reset?: Reset }): Promise<SendOutcome>
   interrupt(): Promise<SendOutcome>
+  /** A port fixed on where `submit` would go now, for a request that has to wait first. A port that has it is the only one the queue delays. */
+  pin?(): SendPort
   /**
    * How the transcript echoes a message this port handed over, when it is not the terminal's (a row stamped within seconds of the hand-out, source
    * `user`): the sources that count as the echo, and how long after the answer a row may still be taken for it. A worker's message may wait in
@@ -267,6 +269,10 @@ export const typedSendPort = (hostId: string, sessionId: string, target: () => S
     return out.kind === 'rejected' ? { ...out, typed: true } : out
   },
   interrupt: () => interruptSession(hostId, sessionId),
+  pin: () => {
+    const t = target()
+    return typedSendPort(hostId, sessionId, () => t)
+  },
 })
 
 export const newClientMsgId = (): string => crypto.randomUUID()
