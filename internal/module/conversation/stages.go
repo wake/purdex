@@ -128,7 +128,7 @@ type stageJSON struct {
 	ItemID      string `json:"item_id,omitempty"`
 }
 
-// stageItem is a user message of the transcript (source user, or queued).
+// stageItem is a user message of the transcript (source user, queued, or slash).
 type stageItem struct {
 	ID   string
 	Text string
