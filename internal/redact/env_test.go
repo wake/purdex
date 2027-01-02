@@ -21,14 +21,21 @@ func TestSecretEnv(t *testing.T) {
 		{"the git configuration set", true, []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=fake", "GIT_CONFIG_VALUE_0=fake",
 			"GIT_CONFIG_PARAMETERS=fake"}},
 		{"a URL with credentials", true, []string{"DATABASE_URL=postgres://u:fake@h/d", "HTTPS_PROXY=http://fake@h",
-			"X_ENDPOINT=HTTPS://fake@h/p"}},
+			"X_ENDPOINT=HTTPS://fake@h/p",
+			"X_HASH_IN_PASSWORD=postgres://u:pa#ss@h/d", "X_QUESTION_IN_PASSWORD=postgres://u:pa?ss@h/d"}},
 		{"a secret query parameter", true, []string{"DATABASE_URL=postgresql://h/d?user=u&password=fake", "X_URL=https://h/p?pwd=fake",
 			"X_URL2=https://h/p?a=1&access_token=fake"}},
+		{"an encoded or hyphenated parameter name", true, []string{"X_ENCODED=postgresql://h/d?user=u&pass%77ord=fake",
+			"X_HYPHEN_KEY=https://h/p?api-key=fake", "X_HYPHEN_AUTH=https://h/p?x-auth=fake"}},
+		{"a name that does not decode", true, []string{"X_BROKEN_NEIGHBOUR=https://h/p?a%zz=1&password=fake",
+			"X_BROKEN_ITSELF=https://h/p?password%zz=fake"}},
 		{"a known token format", true, []string{"PLAIN=sk-fake00000000", "PLAIN_BEARER_VALUE=Bearer fake", "PLAIN_GH=ghp_fake00000000",
 			"PLAIN_SLACK=xoxb-fake0000", "PLAIN_AWS=AKIAFAKE000000000000", "PLAIN_PDX=pdxd_fake"}},
 		{"not a secret", false, []string{"PATH=/bin:/usr/bin", "HOME=/Users/u", "PWD=/tmp", "OLDPWD=/tmp", "SSH_AUTH_SOCK=/tmp/agent.1",
 			"GIT_AUTHOR_NAME=t", "GIT_ASKPASS=/bin/true", "GIT_CONFIG_GLOBAL=/dev/null", "GOFLAGS=-mod=mod", "TMPDIR=" + long,
 			"KEYTIMEOUT=1", "X_URL=https://h/p?page=2&q=a", "X_MIRROR=https://h/@scope/pkg", "X_REPO=ssh://git@h/r", "EMPTY="}},
+		{"an @ outside the authority", false, []string{"X_PORT_QUERY=https://example.test:443?email=user@example.org",
+			"X_PATH_AT=https://h:443/u:p@x", "X_REDIS_QUERY=redis://h:6379?note=a@b", "X_FRAGMENT=https://h/p?q=1#a&password=b"}},
 	} {
 		for _, kv := range c.kvs {
 			if SecretEnv(kv) != c.secret {
