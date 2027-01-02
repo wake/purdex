@@ -349,6 +349,24 @@ func TestInitWrapsAssembleError(t *testing.T) {
 	assert.Contains(t, m.initErr.Error(), "nex: init: assembling engine:")
 }
 
+// A hand-written delivery Nexen does not know costs the engine, not the daemon, and the reason names the key. It is not turned into the
+// default: that would send peer messages as prompts without a word.
+func TestInit_UnknownPeerDeliveryIsASoftFail(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", launchdPath)
+	cfg := baseConfig(t)
+	cfg.Nex.Peer.Delivery = "nativ"
+	rec := &fakeAssembleRecord{}
+	m := New()
+	m.assemble = newFakeAssemble(rec, noopEngine(), nil)
+	m.logf = discardLogf
+
+	require.NoError(t, m.Init(newTestCore(&cfg)))
+	require.Error(t, m.initErr)
+	assert.Contains(t, m.initErr.Error(), "peer.delivery")
+	assert.Zero(t, rec.calls)
+}
+
 func TestStartLogsServingLine(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", launchdPath)

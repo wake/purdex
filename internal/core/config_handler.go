@@ -160,6 +160,12 @@ func (c *Core) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 			if err := next.Validate(home); err != nil {
 				return badRequestError{err}
 			}
+			// Only a changed one: a word mistyped in the file must not block a PUT that does not touch it (the settings page never sends it).
+			if next.Peer.Delivery != cfg.Nex.Peer.Delivery {
+				if err := next.Peer.ValidateDelivery(); err != nil {
+					return badRequestError{err}
+				}
+			}
 			cfg.Nex = next // persisted, never applied live (I9)
 		}
 		return nil

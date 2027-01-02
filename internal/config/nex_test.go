@@ -76,9 +76,25 @@ func TestNexPeerJSONKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `"peer":{"enabled":true,"max_pending":0,"wake_template":"","reply_line":""}`
+	want := `"peer":{"enabled":true,"max_pending":0,"wake_template":"","reply_line":"","delivery":""}`
 	if !strings.Contains(string(data), want) {
 		t.Errorf("JSON %s does not contain %s", data, want)
+	}
+}
+
+// A delivery Nexen does not know does not fail Load: that would keep the daemon and every pdx subcommand from starting over one typed word.
+// The engine refuses it instead (TestInit_UnknownPeerDeliveryIsASoftFail), and a PUT of it is a 400.
+func TestNexPeerLoadKeepsAnUnknownDelivery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[nex.peer]\ndelivery = \"nativ\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Nex.Peer.Delivery != "nativ" {
+		t.Errorf("Delivery = %q, want the word as written", cfg.Nex.Peer.Delivery)
 	}
 }
 

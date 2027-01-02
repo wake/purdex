@@ -33,11 +33,16 @@ type NexConfig struct {
 // SPA settings page can switch it off. MaxPending 0 and an empty template
 // mean "Nexen's default" (32, and Nexen's built-in wording). The templates
 // are not edited in the UI, but the SPA PUTs them back untouched.
+//
+// Delivery is how a peer message reaches a worker: "native" (Claude Code's own
+// inbox), "prompt" (wrapped in the prompt) or "" (Nexen's default). The SPA
+// does not send it, and a PUT without it keeps the current one.
 type NexPeerConfig struct {
 	Enabled      bool   `toml:"enabled"       json:"enabled"`
 	MaxPending   int    `toml:"max_pending,omitzero" json:"max_pending"`
 	WakeTemplate string `toml:"wake_template,omitempty" json:"wake_template"`
 	ReplyLine    string `toml:"reply_line,omitempty" json:"reply_line"`
+	Delivery     string `toml:"delivery,omitempty" json:"delivery"`
 }
 
 // NexSandboxConfig names the sandbox profile ceiling (MaxProfile) and the
@@ -182,6 +187,18 @@ func (p NexPeerConfig) validate() error {
 		}
 	}
 	return nil
+}
+
+// ValidateDelivery refuses a delivery Nexen does not know. It is for a PUT and
+// not part of Validate: Load runs that one, and its error would keep the daemon
+// and every pdx subcommand from starting. From a hand-edited file the value
+// goes on to Nexen, whose refusal costs the engine only.
+func (p NexPeerConfig) ValidateDelivery() error {
+	switch p.Delivery {
+	case "", nexconfig.PeerDeliveryPrompt, nexconfig.PeerDeliveryNative:
+		return nil
+	}
+	return fmt.Errorf("nex.peer.delivery: must be %q, %q or empty (got %q)", nexconfig.PeerDeliveryPrompt, nexconfig.PeerDeliveryNative, p.Delivery)
 }
 
 // checkAbs is Validate's per-entry shape check: p must be absolute after

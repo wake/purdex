@@ -439,6 +439,7 @@ func TestPutConfigNexInvalidReturns400AndLeavesFileUntouched(t *testing.T) {
 		{"peer wake_template without Text", `{"nex":{"enabled":false,"peer":{"enabled":true,"wake_template":"hi {{.FromName}}"}}}`, "nex.peer.wake_template: "},
 		{"peer reply_line without ReplyTo", `{"nex":{"enabled":false,"peer":{"enabled":true,"reply_line":"reply somehow"}}}`, "nex.peer.reply_line: "},
 		{"peer negative max_pending", `{"nex":{"enabled":false,"peer":{"enabled":true,"max_pending":-3}}}`, "nex.peer.max_pending: "},
+		{"peer unknown delivery", `{"nex":{"enabled":false,"peer":{"delivery":"nativ"}}}`, "nex.peer.delivery: "},
 		{"null", `{"nex":null}`, "nex must be an object"},
 	}
 	for _, tc := range cases {
@@ -528,7 +529,7 @@ func TestPutConfigNexWithPeerReplacesPeer(t *testing.T) {
 // "enabled" must never decode to false and switch the mailbox off (U4),
 // matching TOML Load, where a missing key keeps the default.
 func TestPutConfigNexPeerIsPresenceAware(t *testing.T) {
-	current := config.NexPeerConfig{Enabled: true, MaxPending: 5, WakeTemplate: "X {{.Text}}", ReplyLine: "R {{.ReplyTo}}"}
+	current := config.NexPeerConfig{Enabled: true, MaxPending: 5, WakeTemplate: "X {{.Text}}", ReplyLine: "R {{.ReplyTo}}", Delivery: "native"}
 	cases := []struct {
 		name string
 		peer string // the raw "peer" member of the nex body
@@ -536,10 +537,13 @@ func TestPutConfigNexPeerIsPresenceAware(t *testing.T) {
 	}{
 		{"empty object keeps everything", `{}`, current},
 		{"only max_pending changes only it", `{"max_pending":4}`,
-			config.NexPeerConfig{Enabled: true, MaxPending: 4, WakeTemplate: "X {{.Text}}", ReplyLine: "R {{.ReplyTo}}"}},
+			config.NexPeerConfig{Enabled: true, MaxPending: 4, WakeTemplate: "X {{.Text}}", ReplyLine: "R {{.ReplyTo}}", Delivery: "native"}},
 		{"only enabled changes only it", `{"enabled":false}`,
-			config.NexPeerConfig{Enabled: false, MaxPending: 5, WakeTemplate: "X {{.Text}}", ReplyLine: "R {{.ReplyTo}}"}},
-		{"all four keys replace everything", `{"enabled":false,"max_pending":0,"wake_template":"","reply_line":""}`,
+			config.NexPeerConfig{Enabled: false, MaxPending: 5, WakeTemplate: "X {{.Text}}", ReplyLine: "R {{.ReplyTo}}", Delivery: "native"}},
+		// These four are what the settings page sends (NexConfigForm.test.tsx pins them): a save there must not turn native delivery off.
+		{"the settings page's four keys leave delivery", `{"enabled":false,"max_pending":0,"wake_template":"","reply_line":""}`,
+			config.NexPeerConfig{Delivery: "native"}},
+		{"all five keys replace everything", `{"enabled":false,"max_pending":0,"wake_template":"","reply_line":"","delivery":""}`,
 			config.NexPeerConfig{}},
 	}
 	for _, tc := range cases {
@@ -561,6 +565,19 @@ func TestPutConfigNexPeerIsPresenceAware(t *testing.T) {
 			assert.Equal(t, tc.want, got.Nex.Peer, "response body")
 		})
 	}
+}
+
+// A delivery mistyped in config.toml does not block the settings page, which neither shows nor sends the key: the rest is saved and the
+// word stays as it was.
+func TestPutConfigNexKeepsAnUnknownDeliveryItDidNotSend(t *testing.T) {
+	c, cfgPath := newPeerTestCore(t, config.NexPeerConfig{Enabled: true, Delivery: "nativ"})
+	rec := httptest.NewRecorder()
+	body := `{"nex":{"enabled":false,"peer":{"enabled":false,"max_pending":4,"wake_template":"","reply_line":""}}}`
+	c.handlePutConfig(rec, httptest.NewRequest("PUT", "/api/config", strings.NewReader(body)))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	loaded, err := config.Load(cfgPath)
+	require.NoError(t, err)
+	assert.Equal(t, config.NexPeerConfig{MaxPending: 4, Delivery: "nativ"}, loaded.Nex.Peer)
 }
 
 // TestPutConfigNexNullPeerIs400: "peer": null is not "absent" — it is a
