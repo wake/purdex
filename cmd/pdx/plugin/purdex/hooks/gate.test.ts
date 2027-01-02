@@ -410,6 +410,11 @@ const NAMED: [string, string][] = [
   ['export X=1\ntrue && go test ./x', "export X=1\ntrue && 'pdx' test --env X go-pkg ./x"],
   ['export X=1 && A=1; go test ./x', "export X=1 && A=1; 'pdx' test --env X go-pkg ./x"],
   ['true && export X=1 &&\ngo test ./x', "true && export X=1 &&\n'pdx' test --env X go-pkg ./x"],
+  // an operator inside quotes, or escaped, joins nothing
+  ["true && export X=1 && A='a;b' go test ./x", "true && export X=1 && A='a;b' 'pdx' test --env X --env A go-pkg ./x"],
+  ['true && export X=1 && A="\\";b" go test ./x', `true && export X=1 && A="\\";b" 'pdx' test --env X --env A go-pkg ./x`],
+  ["export X=1; A='x|y' go test ./x", "export X=1; A='x|y' 'pdx' test --env X --env A go-pkg ./x"],
+  ['export X=1; A=x\\|y go test ./x', "export X=1; A=x\\|y 'pdx' test --env X --env A go-pkg ./x"],
   ['cd sub && export X=1 && go test ./x', "cd sub && export X=1 && 'pdx' test --env X go-pkg ./x"],
   ['X+=1 go test ./x', "X+=1 'pdx' test --env X go-pkg ./x"],
   ['export X+=1; go test ./x', "export X+=1; 'pdx' test --env X go-pkg ./x"],
