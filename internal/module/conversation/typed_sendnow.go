@@ -106,6 +106,11 @@ func (m *Module) handleSessionSendNow(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// The transcript has not caught up with the last recall: the keys on the now empty queue would send nothing.
+	if m.taken.pending(again.SessionID, queued, tune.now()) {
+		refuse(w, http.StatusTooManyRequests, "busy")
+		return
+	}
 	if len(queued) == 0 && hidden == 0 {
 		refuse(w, http.StatusConflict, "nothing_queued")
 		return
