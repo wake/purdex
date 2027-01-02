@@ -62,7 +62,9 @@ func (t *teaRunner) feedback(ctx context.Context, login teaLogin, owner, repo st
 		if err := t.get(ctx, login, "tea.comments", root+"/"+strconv.FormatInt(r.ID, 10)+"/comments", &comments); err != nil {
 			return nil, err
 		}
-		if comments == nil {
+		// without its time a reply could sort first and decide whether the thread is resolved
+		untimed := slices.ContainsFunc(comments, func(c *giteaComment) bool { return c != nil && c.Created.IsZero() })
+		if comments == nil || untimed {
 			logTea("tea.comments", errProviderFailed, http.StatusOK, 0)
 			return nil, errProviderFailed
 		}

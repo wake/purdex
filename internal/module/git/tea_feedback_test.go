@@ -197,6 +197,8 @@ func TestGiteaFeedback_AnyFailureFailsTheWhole(t *testing.T) {
 		"comments 404":           {two, answer(404, "[]")},
 		"the second comments":    {two, okJSON([]giteaC{}), answer(500, "x")},
 		"a time that is no time": {two, answer(200, `[{"id":1,"created_at":"soon"}]`)},
+		"a comment without time": {two, answer(200, `[{"id":1,"created_at":"2027-01-01T10:00:00Z","resolver":{}},{"id":2}]`)},
+		"a comment's time null":  {two, answer(200, `[{"id":1,"created_at":null}]`)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, _, dir, _ := giteaFeedback(t, combined(), append(then, okJSON([]giteaC{}), okJSON([]giteaC{}))...)
