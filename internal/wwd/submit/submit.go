@@ -93,7 +93,7 @@ func WorkingManifest(ctx context.Context, dir, gitBin string) (*manifest.Manifes
 	}
 	root, err := g.run(ctx, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return nil, "", usagef("not inside a git repository: %v", err)
+		return nil, "", usagef("not inside a git repository: %w", err)
 	}
 	m, err := manifest.Load(filepath.Join(root, ManifestPath))
 	if err != nil {

@@ -214,3 +214,13 @@ func TestMatch_ABrokenManifestIsMarked(t *testing.T) {
 	r = Match(bad, []string{"ls"})
 	assert.False(t, r.Broken, "a command that is not a test or build one never looks")
 }
+
+// A git that does not start is not "outside a repository": the repository's rules are skipped, and the hook has to say so.
+func TestMatch_AGitThatDoesNotStartIsMarked(t *testing.T) {
+	root := repo(t, "deny")
+	t.Setenv("PATH", t.TempDir())
+	r := Match(root, []string{"go", "test", "-cover", "./x"})
+	assert.Equal(t, ActionNone, r.Action)
+	assert.True(t, r.Broken)
+	assert.Contains(t, r.Reason, "git")
+}
