@@ -80,9 +80,8 @@ func TestTea_ArgsEnvAndDir(t *testing.T) {
 	assert.Equal(t, PR{Number: 4, URL: teaBase + "/o/r/pulls/4", Title: "t", State: "open"}, *got.PR)
 	assert.Equal(t, "api\n-i\n--login\nwork\n"+teaBase+"/api/v1/repos/o/r/pulls?state=open&limit=50&head=feat%2Fa+b\n", readFile(t, dir, "args.1"))
 	assert.Equal(t, "api\n-i\n--login\nwork\n"+teaBase+"/api/v1/repos/o/r/commits/"+testSHA+"/status?limit=50\n", readFile(t, dir, "args.2"))
-	env := "\n" + readFile(t, dir, "env.1")
-	assert.NotContains(t, env, "\nGITEA_")
-	assert.Contains(t, env, "\nNO_COLOR=1\n")
+	assert.False(t, envHas(t, dir, "GITEA_"), "GITEA_")
+	assert.True(t, envHas(t, dir, "NO_COLOR=1\n"), "NO_COLOR=1")
 	assert.Equal(t, "/\n", readFile(t, dir, "pwd.1"))
 }
 

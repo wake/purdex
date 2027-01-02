@@ -127,9 +127,8 @@ func TestGiteaLogin_EnvAndDir(t *testing.T) {
 	t.Setenv("GITEA_SERVER_URL", "https://evil.example.invalid")
 	m, d, teaDir, _ := giteaModule(t, "https://git.example.invalid/o/r", step{out: "[]"})
 	_, _ = m.locate(context.Background(), d)
-	env := "\n" + readFile(t, teaDir, "env.1")
-	assert.NotContains(t, env, "\nGITEA_")
-	assert.Contains(t, env, "\nNO_COLOR=1\n")
+	assert.False(t, envHas(t, teaDir, "GITEA_"), "GITEA_")
+	assert.True(t, envHas(t, teaDir, "NO_COLOR=1\n"), "NO_COLOR=1")
 	assert.Equal(t, "/\n", readFile(t, teaDir, "pwd.1"))
 }
 
