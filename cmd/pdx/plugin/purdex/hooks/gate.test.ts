@@ -395,6 +395,7 @@ const EXPORT_NOT_COUNTED = [
   // a segment of assignments alone is no command: what joins it to the export still counts
   'A=1 || export X=1; go test ./x',
   'A=1 && export X=1; go test ./x',
+  'false && export X=1 && A=1; go test ./x',
 ]
 for (const typed of EXPORT_NOT_COUNTED) {
   test(`an export that may not have reached the run is not named: ${JSON.stringify(typed)}`, async ($, on) => {
@@ -407,6 +408,8 @@ for (const typed of EXPORT_NOT_COUNTED) {
 const NAMED: [string, string][] = [
   ['export X=1; go test ./x', "export X=1; 'pdx' test --env X go-pkg ./x"],
   ['export X=1\ntrue && go test ./x', "export X=1\ntrue && 'pdx' test --env X go-pkg ./x"],
+  ['export X=1 && A=1; go test ./x', "export X=1 && A=1; 'pdx' test --env X go-pkg ./x"],
+  ['true && export X=1 &&\ngo test ./x', "true && export X=1 &&\n'pdx' test --env X go-pkg ./x"],
   ['cd sub && export X=1 && go test ./x', "cd sub && export X=1 && 'pdx' test --env X go-pkg ./x"],
   ['X+=1 go test ./x', "X+=1 'pdx' test --env X go-pkg ./x"],
   ['export X+=1; go test ./x', "export X+=1; 'pdx' test --env X go-pkg ./x"],
@@ -427,7 +430,7 @@ test('a queued rewrite gets no --env: the caller\'s values do not reach the queu
 
 // What the call assigns does not reach a queued job, and the run may still pass (a golden file not written, a test skipped): the note says
 // which names, and never a value (#4688).
-const QUEUED_NOTE = '排隊的工作拿不到'
+const QUEUED_NOTE = '拿不到這次呼叫設定的環境變數'
 const noteOf = (out: any) => (out.context ?? []).filter((n: string) => n.includes(QUEUED_NOTE))
 test('a queued rewrite says which of the names set in the call do not reach it, and no value', async ($, on) => {
   const r = rig(on, entryAnswer({ 'go test ./x': { ...GO_PKG, queued: true } }), () => BASH_OK, ENTRY_ON)
@@ -435,7 +438,9 @@ test('a queued rewrite says which of the names set in the call do not reach it, 
   expect(r.ran[0].command).toBe("export B_TOKEN=fake-do-not-leak && A=fake-too 'pdx' test go-pkg ./x") // still queued, as before
   const [note, ...more] = noteOf(out)
   expect(more).toEqual([])
-  expect(note).toContain('B_TOKEN、A')
+  expect(note).toContain('go-pkg 要排佇列')
+  expect(note).toContain('B_TOKEN、A。')
+  expect(note).toContain('B_TOKEN=… A=… pdx test --env B_TOKEN --env A <task> <參數>')
   expect(note).toContain('B_TOKEN=… A=… pdx test --adhoc --env B_TOKEN --env A -- <指令>')
   expect(note).toContain('heavy')
   expect(note).not.toContain('fake')
@@ -454,12 +459,27 @@ for (const [name, typed] of NO_QUEUED_NOTE) {
   })
 }
 
-test('two queued commands: one note, each name once', async ($, on) => {
+test('two queued commands: a note for each, in order, with its own names once', async ($, on) => {
   rig(on, entryAnswer({ 'go test ./x': { ...GO_PKG, queued: true }, 'make lint': QUEUED_LINT }), () => BASH_OK, ENTRY_ON)
   const notes = noteOf(await bash($, 'A=1 make lint && B=2 A=3 go test ./x'))
-  expect(notes.length).toBe(1)
-  expect(notes[0]).toContain('：A、B。')
+  expect(notes.map((n: string) => n.slice(n.indexOf('：') + 1, n.indexOf('。')))).toEqual(
+    ['lint 要排佇列，拿不到這次呼叫設定的環境變數：A', 'go-pkg 要排佇列，拿不到這次呼叫設定的環境變數：B、A'])
 })
+
+test('a queued command that stands twice says its piece once', async ($, on) => {
+  rig(on, entryAnswer({ 'make lint': QUEUED_LINT }), () => BASH_OK, ENTRY_ON)
+  expect(noteOf(await bash($, 'A=1 make lint && A=2 make lint')).length).toBe(1)
+})
+
+// What stands in backticks is read as words: a piece of a value could pass for a name.
+for (const typed of ["export T=`printf %s 'fakepiece='` && make lint", 'T=`x fakepiece=1` make lint']) {
+  test(`a call with a backtick names nothing: ${JSON.stringify(typed)}`, async ($, on) => {
+    const r = rig(on, entryAnswer({ 'make lint': QUEUED_LINT, 'go test ./x': GO_PKG }), () => BASH_OK, ENTRY_ON)
+    expect(noteOf(await bash($, typed))).toEqual([])
+    await bash($, typed.replace('make lint', 'go test ./x'))
+    expect(r.ran[1].command).not.toContain('--env')
+  })
+}
 
 test('a rewrite that is not made says nothing about the queue', async ($, on) => {
   const r = rig(on, entryAnswer({ 'go test ./x': { ...GO_PKG, queued: true } }), () => BASH_OK, ENTRY_ON)
