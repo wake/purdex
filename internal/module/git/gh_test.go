@@ -54,6 +54,12 @@ func readFile(t *testing.T, dir, name string) string {
 	return string(b)
 }
 
+// envHas: run 1 had a variable line that starts with prefix. A bool, so that a failing test does not print the developer's environment.
+func envHas(t *testing.T, dir, prefix string) bool {
+	t.Helper()
+	return strings.Contains("\n"+readFile(t, dir, "env.1"), "\n"+prefix)
+}
+
 type testPR map[string]any
 
 func prJSON(prs ...testPR) string {
@@ -87,12 +93,11 @@ func TestGH_ArgsEnvAndDir(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, PR{Number: 12, URL: "https://github.com/o/r/pull/12", Title: "t", State: "open"}, *got.PR)
 	assert.Equal(t, "pr\nlist\n--head=-feat\n--state\nopen\n--limit\n30\n--json\nnumber,url,title,state,isDraft,isCrossRepository,statusCheckRollup\n-R\no/r\n", readFile(t, dir, "args.1"))
-	env := "\n" + readFile(t, dir, "env.1")
 	for _, want := range []string{"GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_NO_EXTENSION_UPDATE_NOTIFIER=1", "GH_PAGER=cat", "NO_COLOR=1"} {
-		assert.Contains(t, env, "\n"+want+"\n")
+		assert.True(t, envHas(t, dir, want+"\n"), want)
 	}
 	for _, bad := range []string{"GH_REPO=", "GH_HOST=", "GH_DEBUG=", "DEBUG=", "CLICOLOR_FORCE=", "GH_FORCE_TTY=", "GIT_DIR="} {
-		assert.NotContains(t, env, "\n"+bad)
+		assert.False(t, envHas(t, dir, bad), bad)
 	}
 	assert.Equal(t, "/\n", readFile(t, dir, "pwd.1"))
 }
