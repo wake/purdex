@@ -1,0 +1,11 @@
+{
+  "entries": [
+    { "id": "sending", "ids": ["sending"], "text": "synthetic one", "state": "sending", "createdAt": 1000000, "undoUntil": 1001500, "startedAt": 1001500 },
+    { "id": "sent", "ids": ["sent"], "text": "synthetic two", "state": "sent", "createdAt": 1000000, "undoUntil": 1001500, "startedAt": 1001500, "settledAt": 1001600, "handedAt": 1001600, "mode": "fill", "matched": true, "claimAt": 1001700, "claimText": "synthetic two", "stage": { "stage": "queued", "at": 1001700, "mode": "fill", "entered_at": 1001550, "queue_at": 1001700 } },
+    { "id": "maybe", "ids": ["maybe", "maybe-retry"], "text": "synthetic three", "state": "maybe", "createdAt": 1000000, "undoUntil": 1001500, "startedAt": 1002500, "settledAt": 1002600, "stage": { "stage": "unknown", "at": 1002700, "reason": "ledger_lost" }, "lost": { "from": 1002550, "at": 1002700, "sawQueued": false } },
+    { "id": "failed", "ids": ["failed"], "text": "synthetic four", "state": "failed", "createdAt": 1000000, "undoUntil": 1001500, "startedAt": 1001500, "handedAt": 1001600, "mode": "keys", "stage": { "stage": "failed", "at": 1062000, "reason": "not_delivered" }, "lost": { "from": 1001550, "at": 1002000, "sawQueued": false } },
+    { "id": "superseded", "ids": ["superseded"], "text": "synthetic five", "state": "superseded", "createdAt": 1000000, "undoUntil": 1001500, "startedAt": 1001500, "stage": { "stage": "entered", "at": 1003000, "item_id": "item-1" } }
+  ],
+  "owned": ["item-2"],
+  "spent": [{ "text": "synthetic six", "at": 1000500 }]
+}

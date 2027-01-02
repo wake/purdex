@@ -45,7 +45,7 @@ export class UnresolvedSends {
 }
 ```
 
-- 現在的頁面編號存在 `WeakMap<PageOwner, string>`；讀寫都先更新它，再判哪些份已不在。
+- 現在的頁面編號存在 `WeakMap<PageOwner, string>`；`take` 先更新它再判哪些份已不在；`put` 全部驗證通過後才更新。
 - 驗證與上限是分開的函式。上限在每次寫入之後套用。
 - 驗證之前先限住工作量：`entries` 超過 200 筆整筆拒絕，`owned`、`spent` 先截到 500、100。50 則的上限在寫入之後套用。
 
