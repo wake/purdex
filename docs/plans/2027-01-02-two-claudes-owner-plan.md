@@ -7,7 +7,7 @@
 | 步驟 | 檔案 | 內容 | 測試 |
 |---|---|---|---|
 | 1 | `internal/module/agent/session_owners.go`（新） | `SessionOwners(ctx, code) ([]PaneOwner, error)`：一次 `OwnerPass`，回這個 tmux session 全部已確認的擁有者，最近的排最前（`betterOwner`）。錯誤規則同 `resolveSessionOwnerErr`：走不完就是錯誤，不回部分結果 | 兩個 pane、同一個 pane、pane 中途搬走、逾時是錯誤；第一個等於 `ResolveSessionOwner` 的答案 |
-| 2 | `internal/module/conversation/foreground.go`（新） | `inForeground(ctx, pid) (bool, error)`：第 4 節的 `ps`，經 `execstat`，有期限 | 解析用合成輸出；真的 `ps` 一條，放在私有 tmux（`-L`）：暫停的為 false、前景的為 true |
+| 2 | `internal/module/conversation/foreground.go`（新） | `inForeground(ctx, pid) (bool, error)`：第 4 節的 `ps`，經 `execstat`，有期限 | 解析用合成輸出；真的 `ps` 一條，放在私有 tmux（`-L`）：暫停的為 false、前景的為 true；清掉 `TMUX`、`TMUX_PANE`，等條件成立不用 sleep，結束只關那個 server |
 | 3 | `internal/module/conversation/typed_owner.go`（新） | 從 `typed_submit.go` 搬出 `resolveClaudeOwner`、`paneIsUnique`（純搬移，獨立 commit），再改成 `resolveClaudeOwner(…, named)` 依第 2 節選 | 下表 |
 | 4 | `typed_submit.go`、`typed_sendnow.go`、`typed_recall.go` | 傳入指名；拿掉「跟最近的那個比對」那一段；`/recall` 收 `expected_session_id` | 下表 |
 | 4b | `typed_keys.go` | 打字前查前景；拒絕時 `keysSeen.forget`，重試安全 | 下表 |
@@ -26,7 +26,9 @@
 7. 指名的 A 不回答 mod 的讀取（被暫停）→ 沒有任何鍵。三條路徑各一條；既有測試已涵蓋的就引用，不重寫。
 8. 最近的是 Codex、指名的是 Claude → 送給 Claude；不指名 → `not_claude`（今天）。
 
-## PR 2：App（PR 1 出版後）
+連同純搬移超過 800 行或 20 檔時，步驟 3 的純搬移拆成獨立 PR。
+
+## PR 2：App（PR 1 合併後）
 
 | 步驟 | 檔案 | 內容 |
 |---|---|---|

@@ -36,7 +36,7 @@ daemon 送鍵前，用「整個 tmux session 裡最近一次回報 hook 的 Clau
 
 `ps -o pgid=,tpgid= -p <pid>`，pid 是選定擁有者的行程（`PaneOwner.PID`）。`pgid == tpgid` 就是終端機的前景行程群組，tty 的輸入只給它。
 
-量過：私有 tmux 裡暫停一個 `sleep` 再開另一個，暫停的 `pgid ≠ tpgid`（狀態 `T`），前景的相等（`S+`）；真的 Claude Code（2.1.358）在前景時 `pgid == tpgid == 自己的 pid`。Linux 的 `ps` 有相同欄位。
+量過：私有 tmux 裡暫停一個 `sleep` 再開另一個，暫停的 `pgid ≠ tpgid`（狀態 `T`），前景的相等（`S+`）；真的 Claude Code（2.1.358，私有 tmux）在前景時 `pgid == tpgid`（`S+`），按 Ctrl-Z 之後整個行程暫停（`T`），`tpgid` 變成 shell 的。Linux 的 `ps` 有相同欄位。
 
 pid 沒有出現在輸出、欄位讀不懂、`ps` 失敗或逾時，都算查不出來。
 
@@ -49,7 +49,7 @@ pid 沒有出現在輸出、欄位讀不懂、`ps` 失敗或逾時，都算查�
 - **要**：今天不指名的送出會把給 A 的文字打進 B，使用者在 A 的畫面上看不到。
 - **只對新 daemon**：舊 daemon 把指名比對「最近的那個」，A 不是最近的就拒絕。同一個 pane 或兩個 pane 有第二個 Claude 時，那個畫面就送不出去，比今天差。
 - 新能力：`sessions.named_owner.v1`，和 `sessions.submit_reset.v1` 同樣的宣告方式與條件。
-- App 顯示 `not_in_front` 的文字：「沒有送出：這個對話不在終端機的前景」，附既有的「到終端機處理」。在第二張之前，App 不認得這個代碼，顯示既有的「沒有送出，請看終端機」，意思仍對。
+- App 顯示 `not_in_front` 的文字：「沒有送出：這個對話在終端機裡不在前景（可能被暫停）」，附既有的「到終端機處理」。在第二張之前，App 不認得這個代碼，顯示既有的「沒有送出，請看終端機」，意思仍對。
 
 行為改變：剛 `/clear`、App 還沒跟上的那一小段時間，一般送出今天會進新對話，指名後變成 `owner_changed`：那則留在畫面、看得到原因。App 跟上後換成新對話的畫面，舊對話的訊息不會自動改送。
 
