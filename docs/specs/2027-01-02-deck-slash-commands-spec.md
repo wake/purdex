@@ -30,7 +30,10 @@ Nexen 等第一個 `init` 的時限是 30 秒，Purdex 沒有改。超過就把�
 - 只起行程、不送東西：等 20 秒什麼都沒有（實測）。
 - 送一個 `initialize` 控制請求：約 1 秒回指令（名稱、說明、參數提示、別名）與模型（代號、顯示名稱、支援的強度）。不跑模型、不留對話紀錄檔（實測）。
 - **這會觸發 SessionStart hook**。用 `--settings` 帶 `{"disableAllHooks":true}` 就不會，自訂指令仍在（實測）。
-- 同樣的參數，一次回 5 個模型、之後都回 15 個，清單會隨時間變（實測，原因未確認）。
+- 同樣的參數，一次回 5 個模型、之後都回 15 個，清單會隨時間變（實測，原因未確認）。多出來的 10 個都是帶版本號的，都有 `overflow` 標記。
+- 每個指令有 `builtin`：內建的是 true，自訂指令、skill 與外掛的沒有這個值（實測）。
+- 帶使用者設定時有 145 個指令。外掛在程式裡註冊的指令（例如 purdex 的 `/team`）不在裡面：關掉 hook 之後它們不會註冊（實測沒有出現，原因是推測）。
+- **問清單的行程活著時，`pdx peers` 會多出一列**，行程結束後 2 秒內消失（實測）。不帶使用者設定也一樣：每個 `claude` 行程都會寫 `~/.claude/sessions/<pid>.json`，daemon 掃的就是它。
 - 終端機的選單比這份清單多（`/status`、`/resume`、`/permissions` 只有終端機有）。多出來的都不是這裡要放行的。
 
 ## 2. 指令清單的來源
@@ -54,6 +57,13 @@ GET /api/slash-commands?execution=<id>       worker
 - 回應裡的 `account` 等其他欄位不轉出、不寫 log。只解析要用的欄位。
 - 第一輪之前就問得到，所以不讀、也不快取 `system/init`。
 
+**問清單的行程不能變成一個 session**：不出現在 peers、側欄、對話索引、agent 狀態，不配名，不發通知。
+
+- daemon 起行程後立刻記下 pid，`internal/peers/registry.go:311` 的 `ReadRegistryDiag` 略過它，行程收掉後才移除記錄。peers、配名、來源判斷都從這裡讀，只改一處。
+- 不用 `entrypoint` 判斷：它是 `sdk-cli`，真的 worker 也是。
+- hook 已關，所以不會有 agent 狀態與通知。實測沒有留下對話紀錄檔，所以不進對話索引。
+- 做不到的：Claude Code 自己的 session 清單在那約 1 秒內仍看得到它。
+
 拿不到清單時（舊 daemon、逾時、503）：App 和現在一樣，斜線一律擋。
 
 ## 3. 放行規則
@@ -61,18 +71,20 @@ GET /api/slash-commands?execution=<id>       worker
 | | 終端機 | worker |
 |---|---|---|
 | 內建指令 | `/clear`、`/context`、`/compact` | `/context`、`/mcp`、`/clear`（從終端機交出去的 worker 除外） |
-| 自訂指令與 skill | 放行 | 放行（只有 handoff 類 profile 有） |
+| 自訂指令與 skill（`builtin` 不是 true） | 放行，`/team`、`/lead`、`/relay` 除外 | 同左（只有 handoff 類 profile 有） |
 | 其他 | 擋，用現有的提示 | 同左 |
 
 - 內建指令用允許清單：CLI 新增的指令在量過之前不放行。
 - 不存在的指令也擋。headless 會把它當訊息交給模型，打錯字就花一輪。
 - worker 先不放行 `/compact`、`/cost`、`/usage`（`init` 可能超過時限）、`/doctor`（跑模型又慢）。Nexen 改了握手判斷之後再開 `/compact`（附錄 A）。
 - 交出去的 worker 不放行 `/clear`：換了 session id 之後，這個執行體就不再是原對話的 worker（`owners.go:49` 的 `executionOwns`），接回終端機會對不上。
+- **`/team`、`/lead`、`/relay`（含帶參數）一律擋下，只能在終端機打。** 它們一送出就以「人打的」立即生效，而 `typed_submit` 這條路由 agent 也打得到。由 daemon 用固定名單擋，先於清單判斷，別名與 `外掛名:指令名` 的寫法也算。另有測試比對外掛 `register.js` 註冊的指令名，新增一個而沒有決定要不要擋就會紅。
+- 已知限制：使用者自己寫的 skill 若標明「只能由人啟動」，這條路由同樣分不出是人還是 agent。`initialize` 的回應裡沒有這個標記。
 - `/model`、`/effort` 不從輸入框放行，走 §5 的選項。
 - `!` 開頭照舊擋。路徑（`/private/tmp/x`）照舊當訊息送。
 - 終端機的指令只在 idle 時送。執行中送出指令的行為沒有量過，擋下並保留草稿。
 
-**誰把關**：終端機由 daemon 把關，`typed_submit.go` 用同一份放行結果再查一次。worker 的送出直通 Nexen，只有 App 這一層，和現在相同。「是不是斜線指令」的判斷兩邊各有一份，改成共讀 `testdata/slash/cases.json`（先例：`testdata/textwidth/cases.json`）。
+**誰把關**：終端機由 daemon 把關，`typed_submit.go` 用同一份放行結果再查一次；**daemon 拿不到清單時也一律擋**。worker 的送出直通 Nexen，只有 App 這一層，和現在相同。「是不是斜線指令」的判斷兩邊各有一份，改成共讀 `testdata/slash/cases.json`（先例：`testdata/textwidth/cases.json`）。
 
 **送出後的階段**：指令列在對話紀錄裡會還原成原本打的字（`ccnorm/user.go` 的 `slashText`），照現有方式比對。`/clear` 之後是新的對話，比對不到，所以 `/clear` 在按下 Enter 後就算完成，不標「結果不明」。
 
@@ -89,7 +101,7 @@ GET /api/slash-commands?execution=<id>       worker
 
 底部那一列已經顯示 `[Opus 5.5 · xhigh]`（`StatusRow.tsx`）。把這一段改成按鈕，點了開選單（沿用 `Menu`）：上半是模型，下半是那個模型支援的強度，目前的打勾。不能換的時候維持純文字。
 
-- 選項來自 §2 的 `models`，不寫死。只列別名（opus、fable、sonnet、haiku），不列帶版本號的與 `default`（Nexen 不提供清掉設定）。實測帶版本號的項目時有時無，而別名每次都在。
+- 選項來自 §2 的 `models`，不寫死。只列別名（opus、fable、sonnet、haiku），不列有 `overflow` 標記的（帶版本號、時有時無）與 `default`（Nexen 不提供清掉設定）。
 - 目前值不在選項裡時照樣顯示在按鈕上，選單裡沒有打勾的項目。
 
 ### 5.1 worker
@@ -108,7 +120,13 @@ Purdex 要跟著改的三處：
 
 ### 5.2 終端機 session
 
-`/model <名稱>` 會連帶改寫使用者的全域預設模型（先前的紀錄；這次沒有重測，因為會動到設定檔）。做不做由 §8 決定；決定之前維持純文字。
+維持純文字，做不做由 §8 決定。官方文件的說法（沒有在跑著的版本上驗過）：
+
+- `/model <名稱>`、在選單按 Enter：寫進使用者層設定檔，成為新 session 的預設。專案層有設定也擋不住它寫。
+- `/model` 開選單後，在那一列按 `s`：只套用到這個 session，不寫設定檔。
+- `/effort` 的滑桿同樣有 `s`（2.1.257 起）。`/effort <等級>` 會存成預設，`max` 例外。
+
+實測過的只有：`/model` 不帶參數會開選單，Esc 可以關掉。
 
 ## 6. worker 執行中送出改走插話
 
@@ -126,15 +144,19 @@ Purdex 要跟著改的三處：
 | 2 | SPA：輸入框清單、依清單放行（終端機與 worker） | App | 404，斜線一律擋 | 同上 |
 | 3 | SPA：worker 執行中插話 | App | 看 capabilities，沒有就照舊 | 照舊 |
 | 4 | 升 Nexen pin、三處跟改、worker 的模型與強度選項 | daemon＋App | 沒有能力旗標，維持純文字 | 照舊顯示 |
-| 5 | 終端機的模型與強度選項，只在 §8 決定要做時 | 屆時定 | | |
+| 5 | 終端機的模型與強度選項。先不排，等 §8 | 屆時定 | | |
 
 外掛與 wwd 都不用換。PR 3 不依賴 1、2。PR 4 等 Nexen 出版。每張 ≤ 800 行或 ≤ 20 檔；PR 1 超過就把 `typed_submit` 拆出去。
 
 ### 測試
 
-- daemon：假的 `claude` 執行檔驗 argv（一定帶 `disableAllHooks` 與 `--strict-mcp-config`）、逾時、快取與合併、`account` 不出現在回應與 log；放行表每一格；指令在非 idle 時被擋。
+- daemon：假的 `claude` 執行檔驗 argv（一定帶 `disableAllHooks` 與 `--strict-mcp-config`）、逾時、快取與合併、`account` 不出現在回應與 log；放行表每一格；`/team`、`/lead`、`/relay` 的各種寫法都擋；拿不到清單時擋；登記的 pid 不出現在 `ReadRegistryDiag` 的結果，行程結束後移除記錄；指令在非 idle 時被擋。
 - SPA：清單的開關、篩選、鍵盤、IME、Esc 不清草稿；拿不到清單時斜線照擋；模型選單只列別名；插話的三種能力組合。
 - 切分頁：用真的 `TabContent` 切走再切回，草稿還在、清單重新依草稿判斷。清單的反白是暫時狀態，不保存。
+
+### PR 1 部署後由 lead 驗（假執行檔驗不到）
+
+問一次清單，在行程活著時與結束後各看一次：`pdx peers --all` 沒有多一列、側欄與對話索引沒有新項目、沒有新配的名字、沒有通知。並確認 daemon 的環境問得到清單。
 
 ### iOS 要跟上的契約
 
@@ -142,11 +164,15 @@ Purdex 要跟著改的三處：
 
 ## 8. 要使用者決定的
 
-**從 deck 換終端機 session 的模型時，全域預設可能一起被改掉，要不要做？**
+**終端機 session 要不要能從 deck 換模型？**
 
-- **建議：先只開 worker，終端機維持只顯示。** 找到「只改這個 session」的方法後再開 PR 5。在 deck 點一下就改掉以後每個新 session 的預設，不容易發現。
-- 另一個選擇：接受和在終端機打 `/model` 一樣的效果，直接做。
-- 找方法需要實測，可能會動到設定檔裡的預設模型，要使用者同意才測。
+| 選項 | 效果 | 代價 |
+|---|---|---|
+| **A. 先只開 worker（建議）** | 終端機維持只顯示 | 要換還是得到終端機 |
+| B. daemon 開選單、移到那一列、按 `s` | 只改這個 session | 要讀畫面找列，CLI 改版就可能對不上；按錯會改到全域預設。要先實測，實測本身有同樣的風險 |
+| C. 直接送 `/model <名稱>` | 和在終端機打一樣 | 以後每個新 session 的預設都跟著變，不容易發現 |
+
+不影響 PR 1～4。使用者決定前不實測，PR 5 不排。
 
 ### 我定的
 
@@ -155,14 +181,14 @@ Purdex 要跟著改的三處：
 - 不放行的指令不列出來，打了就顯示現有的提示，不新增文案。
 - 填入後不自動送出。
 - 模型只列別名。
+- 做 worker 執行中插話（§6、PR 3）。這一期使用者可以拿掉，不影響其他 PR。
 
 ## 9. 未驗證
 
 | 事項 | 影響 | 何時驗 |
 |---|---|---|
-| 帶 `user` 設定來源加 `disableAllHooks` 時，已安裝的外掛會不會跑自己的程式（包括向正式 daemon 登記） | 會的話改用 `project,local`，清單少了使用者層的自訂指令 | PR 1 動工前，0 個模型回合 |
-| 模型清單會隨時間變。回應的模型欄位有 `overflow`，推測多出的項目帶這個標記 | 只列別名，所以不受影響 | 不另外驗 |
-| `builtin`／`source` 欄位能不能分辨內建與自訂（只記了欄位名，沒記值） | 分不出來時，改成扣掉空 setting sources 的那一份 | PR 1 動工前，0 個模型回合 |
+| 帶 `user` 設定來源加 `disableAllHooks` 時，其他外掛會不會跑自己的程式。只確認了 purdex 的指令沒有註冊、沒有留下 peers 列 | 外掛可能有我們看不到的副作用；有人回報就改用 `project,local` | 不另外驗 |
+| 模型清單會隨時間變。原因未確認 | 只列沒有 `overflow` 的，兩種回應下都是同樣的別名 | 不另外驗 |
 | daemon 的環境起 `claude` 時 `initialize` 能不能用（登入、PATH） | 不能就回 503，App 照舊 | PR 1 部署後 |
 | worker 的 `/context`、`/mcp` 輸出在 deck 顯示得出來 | 顯示不出來就先不放行 | PR 2 |
 | worker `/clear` 經過真的 Nexen 後，deck 會不會換到新的對話 | 不會就先不放行 | PR 2 |
