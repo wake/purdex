@@ -265,8 +265,9 @@ async function withDeadline($, work) {
 const word = (s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(String(s)) ? String(s) : sq(s))
 
 // unquoted is the text without what is quoted or escaped, where an operator joins nothing and a $ before the closing quote begins nothing; the
-// beginning of a $'…' stays. With a # it is the text as it came: a comment's quotes pair with nothing, and reading too much only names fewer.
-const unquoted = (s) => (s.includes('#') ? s : s.replace(/(\$(?:\\\n)*')|'[^']*'|"(?:[^"\\]|\\.)*"|\\./gs, '$1'))
+// beginning of a $'…' stays. With a # or a << it is the text as it came: the quotes
+// of a comment or a here-document pair with nothing, and reading too much only names fewer.
+const unquoted = (s) => (/#|<</.test(s) ? s : s.replace(/(\$(?:\\\n)*')|'[^']*'|"(?:[^"\\]|\\.)*"|\\./gs, '$1'))
 
 // entryCandidates are the commands of a call that the entry is asked about, in order, with where each stands in the text and the
 // directory it runs in as far as `cd` words say (a relative one is pdx's to resolve from the session's directory), and a key naming
