@@ -28,7 +28,7 @@ vi.mock('electron', () => {
     }
     static last: BrowserWindow
   }
-  return { BrowserWindow, app: { on: vi.fn(), quit: vi.fn(), getLocale: vi.fn(() => 'zh-TW') }, ipcMain: { on: vi.fn(), removeListener: vi.fn() } }
+  return { BrowserWindow, app: { on: vi.fn(), quit: vi.fn(), getLocale: () => 'en-US', getPreferredSystemLanguages: vi.fn(() => ['zh-Hant-TW', 'en-TW']) }, ipcMain: { on: vi.fn(), removeListener: vi.fn() } }
 })
 vi.mock('./browser-view-ipc', () => ({ openAllowedExternalUrl: vi.fn() }))
 vi.mock('./browser-url', () => ({ isAllowedUrl: () => true }))
@@ -270,7 +270,7 @@ describe('WindowManager stops reloading a page that keeps crashing', () => {
   })
 
   it('speaks English unless the system speaks Chinese', async () => {
-    vi.mocked(app.getLocale).mockReturnValueOnce('fr')
+    vi.mocked(app.getPreferredSystemLanguages).mockReturnValueOnce(['fr-FR', 'zh-Hant-TW'])
     const { crash, showMessageBox } = setup()
     for (let i = 0; i < 3; i++) await crash()
     expect(showMessageBox.mock.calls[0][1]).toMatchObject({ message: 'Page crashed', buttons: ['Reload', 'Quit Purdex'] })

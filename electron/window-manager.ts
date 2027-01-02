@@ -128,7 +128,8 @@ export class WindowManager {
 
   /** True: load the page again. The page, and the language chosen in it, is gone: the system's language it is. */
   private async askAfterCrashes(win: BrowserWindow): Promise<boolean> {
-    const zh = app.getLocale().startsWith('zh')
+    // Not getLocale(): that one said en-US on a Mac set to Chinese.
+    const zh = app.getPreferredSystemLanguages()[0]?.startsWith('zh')
     const { response } = await this.dialog.showMessageBox(win, {
       type: 'error',
       message: zh ? '畫面停止運作' : 'Page crashed',
