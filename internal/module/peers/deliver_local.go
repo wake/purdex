@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	ipeers "github.com/wake/purdex/internal/peers"
 	"github.com/wake/purdex/internal/peers/ccuds"
@@ -70,6 +71,9 @@ func (m *Module) deliverToLocalTarget(ctx context.Context, snap deliverSnapshot,
 	if detail != "" {
 		if len(env.UnknownRegistryFiles) > 0 {
 			return "", "", refusalOf(http.StatusServiceUnavailable, ipeers.ErrNotReady, detailInventoryPartial)
+		}
+		if strings.HasSuffix(detail, ipeers.ReasonExecutionsUnavailable) {
+			return "", "", refusalOf(http.StatusServiceUnavailable, ipeers.ErrNotReady, detail)
 		}
 		return "", "", refusalOf(http.StatusConflict, ipeers.ErrTargetGone, detail)
 	}

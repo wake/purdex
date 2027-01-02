@@ -215,8 +215,9 @@ func findOrigin(records []ipeers.PeerRecord, inbox string) (rec ipeers.PeerRecor
 		candidate = true
 		// An execution row that took over this inbox's live entry (peer
 		// mailbox spec §4.1) is the running execution itself: an origin,
-		// though nothing is delivered to it over a socket.
-		if a.Type == "cc" && (rec.Deliverable || rec.RowKind == ipeers.RowKindExecution) {
+		// though nothing is delivered to it over a socket. So is a process that
+		// may be one while the executions cannot be listed.
+		if a.Type == "cc" && (rec.Deliverable || rec.RowKind == ipeers.RowKindExecution || rec.Reason == ipeers.ReasonExecutionsUnavailable) {
 			return rec, true, true
 		}
 	}
@@ -524,6 +525,10 @@ func (m *Module) handleSend(w http.ResponseWriter, r *http.Request) {
 		}
 		if reason == ipeers.ReasonMailboxNotNative {
 			reason += ": " + notNativeHint
+		}
+		if reason == ipeers.ReasonExecutionsUnavailable {
+			refuseUnaudited(http.StatusServiceUnavailable, ipeers.ErrNotReady, reason+": that session may be a worker, and its host could not list its workers just now; retry")
+			return
 		}
 		refuseUnaudited(http.StatusConflict, ipeers.ErrNotDeliverable, reason)
 		return

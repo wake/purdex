@@ -21,6 +21,11 @@ const (
 	ReasonMailboxLocalOnly = "mailbox_local_only"
 )
 
+// ReasonExecutionsUnavailable: the execution list could not be read, and this
+// process may be a worker, which only its mailbox may write to. It passes:
+// every refusal on it is not_ready, never a verdict.
+const ReasonExecutionsUnavailable = "executions_unavailable"
+
 // SessionSummary is one tmux session as the daemon's inventory describes it.
 type SessionSummary struct {
 	Code, Name, Cwd, TmuxInstance string
@@ -117,7 +122,7 @@ type PeerRecord struct {
 	Cwd         string     `json:"cwd,omitempty"`
 	Agent       *AgentInfo `json:"agent"` // always present, null when none
 	Deliverable bool       `json:"deliverable"`
-	Reason      string     `json:"reason"` // always present: "" | no_agent | not_cc | inbox_dead | proxy | ambiguous | mailbox_disabled | mailbox_not_native | mailbox_local_only
+	Reason      string     `json:"reason"` // always present: "" | no_agent | not_cc | inbox_dead | proxy | ambiguous | mailbox_disabled | mailbox_not_native | mailbox_local_only | executions_unavailable
 }
 
 // WireAddress renders r's from.address: the bare Ref, or "" when the row has
@@ -187,6 +192,9 @@ type BuildInput struct {
 	Executions     []execpeers.Row
 	MailboxEnabled bool
 	MailboxNative  bool
+	// ExecutionsUnavailable: Executions could not be read, so a worker's own
+	// process is not folded away.
+	ExecutionsUnavailable bool
 }
 
 // Build joins sessions, owners and registry entries into PeerRecords. It is
@@ -582,6 +590,9 @@ func buildEntryRecords(in BuildInput, consumed map[Entry]bool) []PeerRecord {
 			continue
 		}
 		rec := EntryRecord(in.Alias, in.HostID, e, e.IsProxy || in.ProxyPIDs[e.PID], in.Titles[e.SessionID], in.VirtualNames[e.SessionID])
+		if in.ExecutionsUnavailable && rec.Deliverable && e.maybeWorker() {
+			rec.Deliverable, rec.Reason = false, ReasonExecutionsUnavailable
+		}
 		candidates = append(candidates, entryCandidate{rec: rec, peerName: e.Name, pid: e.PID})
 	}
 
