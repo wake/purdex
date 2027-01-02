@@ -105,6 +105,16 @@ func fakeClaude(mode string) {
 	case "holder-answers":
 		spawnHolder()
 		answer("success", req.RequestID)
+	case "escaped-holder": // outside the group, so only the open stderr matters
+		child := exec.Command(os.Args[0])
+		child.Env = []string{"FAKE_CLAUDE=hold"}
+		child.Stderr = os.Stderr
+		child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if child.Start() != nil {
+			os.Exit(5)
+		}
+		_ = os.WriteFile(filepath.Join(dir, "holder"), []byte(strconv.Itoa(child.Process.Pid)), 0o600)
+		hold()
 	case "holder-exits":
 		spawnHolder()
 	}
@@ -189,7 +199,7 @@ func TestQueryFailures(t *testing.T) {
 	}{
 		{"error", "refused", 10 * time.Second},
 		{"silent", "deadline", time.Second},
-		{"exit", "16 bytes", 10 * time.Second},
+		{"exit", "without a response", 10 * time.Second},
 		{"huge", "too much output", 10 * time.Second},
 	} {
 		t.Run(c.mode, func(t *testing.T) {
@@ -277,6 +287,25 @@ func TestQueryLeavesNothingBehind(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A process that left the group and keeps stderr open does not stretch the time limit.
+func TestQueryLimitWithStderrHeldOpen(t *testing.T) {
+	o, dir := fakeOptions(t, "escaped-holder")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err := Query(ctx, o)
+	if d := time.Since(start); err == nil || d > 3*time.Second {
+		t.Errorf("err %v after %v", err, d)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "holder"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pid, err := strconv.Atoi(string(raw)); err == nil && pid > 1 {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
 }
 
