@@ -272,6 +272,8 @@ func TestStages_ALookAtTheOldFullQueueAfterARecallIsNotLossy(t *testing.T) {
 		}
 	}
 	look := func(t *testing.T, re *recallEnv) {
+		_, _, ok := re.mod.queuedNow(t.Context(), sid) // the transcript is read again
+		require.True(t, ok)
 		entry, release, err := re.mod.cache.Acquire(t.Context(), sid)
 		require.NoError(t, err)
 		defer release()
@@ -286,6 +288,16 @@ func TestStages_ALookAtTheOldFullQueueAfterARecallIsNotLossy(t *testing.T) {
 		look(t, re)
 		assert.Equal(t, stageRead, stage())
 	})
+
+	for name, content := range map[string]string{"a message": "new", "a notice": noticeText} {
+		t.Run(name+" queued since pushed a row out", func(t *testing.T) {
+			re, stage := full(t)
+			re.ok(t, re.recall("rc"), re.popped)
+			appendRows(t, re.path, queueRowAt("enqueue", content, 200))
+			look(t, re)
+			assert.Equal(t, stageQueued, stage())
+		})
+	}
 
 	t.Run("a queue still full when the recall is long past may be missing rows", func(t *testing.T) {
 		re, stage := full(t)
