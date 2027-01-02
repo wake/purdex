@@ -156,3 +156,30 @@ func (g *generationMemo) seat(s *team.RosterSession, o team.Origin) {
 	}
 	s.TmuxInstance = g.of(o)
 }
+
+// liveTmuxNames is the name tmux gives now to the session of each active member of this host among rows, by CC session id. One it
+// cannot name is absent: the stored name stands. One registry read and one pane listing for all of them.
+func (m *Module) liveTmuxNames(ctx context.Context, rows []memberRow) map[string]string {
+	var ids []string
+	for _, mr := range rows {
+		if mr.State == team.MemberActive && !m.isRemoteRow(mr) {
+			ids = append(ids, mr.SessionID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	origins, err := m.origins.ResolveOriginsBySession(ids)
+	if err != nil {
+		m.logf("[team] tmux names of the members: %v", err)
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, originProbeTimeout)
+	defer cancel()
+	gen := &generationMemo{m: m, ctx: ctx}
+	names := map[string]string{}
+	for id, o := range origins {
+		names[id], _ = gen.nameOf(o)
+	}
+	return names
+}

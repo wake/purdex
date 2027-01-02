@@ -57,9 +57,11 @@ func (m *Module) handleTeam(w http.ResponseWriter, r *http.Request) {
 	} else {
 		v.InUse = &n
 	}
+	tmuxNames := m.liveTmuxNames(r.Context(), rows)
 	for _, mr := range rows {
 		mv := m.memberView(mr)
 		if mr.State == team.MemberActive && !m.isRemoteRow(mr) {
+			mv.TmuxSession = firstNonEmpty(tmuxNames[mr.SessionID], mv.TmuxSession)
 			if cv, err := m.compactionView(mr.SessionID); err == nil {
 				mv.Compaction = &cv.Effective
 			}
@@ -138,7 +140,7 @@ func (m *Module) memberView(mr memberRow) team.Member {
 		v.HostAlias = m.remoteAlias(mr.HostID)
 		v.Address = firstNonEmpty(v.HostAlias, mr.HostID) + "/" + mr.Ref
 		v.Title = firstNonEmpty(m.remoteTitleOf(mr.HostID, mr.SessionID), mr.Title) // the host's, else the row's
-		v.TmuxSession = remoteTmuxOf(mr)                                            // a row written with the whole Origin.Tmux reads as the name
+		v.TmuxSession = m.remoteTmuxOf(mr)                                          // a row written with the whole Origin.Tmux reads as the name
 		v.Context, v.ContextUnavailable = m.remoteContextOf(mr.HostID, mr.SessionID)
 		if v.Context == nil && !v.ContextUnavailable {
 			v.Context = mr.Usage

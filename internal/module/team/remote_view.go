@@ -35,6 +35,8 @@ type remoteReading struct {
 	ctx    map[string]*team.MemberContext
 	// titles are the titles the host gave its sessions (PeerRecord.Title); a session without one is absent.
 	titles map[string]string
+	// tmux are the names the sessions' tmux sessions have now, for showing only (they never reach a tmux command or a kill).
+	tmux map[string]string
 	// seen are the CC session ids the host listed at all (with or without a context reading): a listed session is live.
 	seen map[string]bool
 }
@@ -85,7 +87,8 @@ func (m *Module) readRemoteHost(ctx context.Context, hostID string) {
 	} else if rows, err := m.peerRecords(ctx, hostID); err != nil {
 		rr.failed = true
 	} else {
-		rr.ctx, rr.seen, rr.titles = map[string]*team.MemberContext{}, map[string]bool{}, map[string]string{}
+		rr.ctx, rr.seen = map[string]*team.MemberContext{}, map[string]bool{}
+		rr.titles, rr.tmux = map[string]string{}, map[string]string{}
 		for _, row := range rows {
 			a := row.Agent
 			if a == nil || a.SessionID == "" {
@@ -94,6 +97,9 @@ func (m *Module) readRemoteHost(ctx context.Context, hostID string) {
 			rr.seen[a.SessionID] = true
 			if row.Title != "" {
 				rr.titles[a.SessionID] = cleanRemoteText(row.Title)
+			}
+			if row.RowKind == "session" { // an entry row's name is the one its agent started under
+				rr.tmux[a.SessionID] = cleanRemoteText(row.TmuxName)
 			}
 			if a.Context == nil {
 				continue
@@ -107,10 +113,10 @@ func (m *Module) readRemoteHost(ctx context.Context, hostID string) {
 	if m.remote.by == nil {
 		m.remote.by = map[string]remoteReading{}
 	}
-	// A failed read keeps the last good titles: the host named the session, and a timeout does not un-name it. (The context
+	// A failed read keeps the last good titles and tmux names: the host named the session, and a timeout does not un-name it. (The context
 	// numbers are not kept — a stale percentage misleads; they are flagged unavailable instead.)
 	if rr.failed {
-		rr.titles = m.remote.by[hostID].titles
+		rr.titles, rr.tmux = m.remote.by[hostID].titles, m.remote.by[hostID].tmux
 	}
 	// Two reads of one host can overlap (a background refresh and a GET /api/team): the one that STARTED later wins,
 	// whichever finishes last.
@@ -202,9 +208,18 @@ func remoteLiveState(s team.MemberState) bool {
 	return false
 }
 
-// remoteTmuxOf is a remote member's tmux session name: the stored one, else — for a spawned row written before the
-// registered fact stored it (#2630) — the name its host gave the spawn, derived from the op id.
-func remoteTmuxOf(mr memberRow) string {
+// remoteTmuxOf is a remote member's tmux session name: for a seat in play the one its host last gave (#4708), else the stored
+// one, else — for a spawned row written before the registered fact stored it (#2630) — the name its host gave the spawn,
+// derived from the op id.
+func (m *Module) remoteTmuxOf(mr memberRow) string {
+	if remoteLiveState(mr.State) {
+		m.remote.mu.Lock()
+		name := m.remote.by[mr.HostID].tmux[mr.SessionID]
+		m.remote.mu.Unlock()
+		if name != "" {
+			return name
+		}
+	}
 	if name := tmuxName(mr.TmuxSession); name != "" || mr.Origin == team.MemberOriginAdopted || mr.SpawnOp == "" {
 		return name
 	}
@@ -218,7 +233,7 @@ func remoteTmuxOf(mr memberRow) string {
 func (m *Module) remoteRosterMember(mr memberRow, open map[string][]TaskRow, teamID string) team.RosterMember {
 	alias := m.remoteAlias(mr.HostID)
 	s := team.RosterSession{SessionID: mr.SessionID, Ref: mr.Ref, Address: firstNonEmpty(alias, mr.HostID) + "/" + mr.Ref,
-		Title: firstNonEmpty(m.remoteTitleOf(mr.HostID, mr.SessionID), mr.Title), TmuxSession: remoteTmuxOf(mr), HostID: mr.HostID, HostAlias: alias}
+		Title: firstNonEmpty(m.remoteTitleOf(mr.HostID, mr.SessionID), mr.Title), TmuxSession: m.remoteTmuxOf(mr), HostID: mr.HostID, HostAlias: alias}
 	s.Context, s.ContextUnavailable = m.remoteContextOf(mr.HostID, mr.SessionID)
 	if s.Context == nil && !s.ContextUnavailable {
 		s.Context = mr.Usage // the reading synced onto the row, when the host's answer has none
