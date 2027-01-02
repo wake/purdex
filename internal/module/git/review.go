@@ -81,7 +81,9 @@ func (m *Module) pullRequest(ctx context.Context, ri remoteInfo) (*Review, error
 	if err != nil {
 		return nil, err
 	}
-	return v.(*Review), nil
+	rv := *v.(*Review) // a copy: the cached one is shared
+	rv.Branch = ri.branch
+	return &rv, nil
 }
 
 // server is the one a lookup asks, what its pause and allowance are kept under: for Gitea the login's url, so an ssh and an
