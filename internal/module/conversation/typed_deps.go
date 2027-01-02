@@ -51,6 +51,8 @@ type typedDeps struct {
 	owners   agent.SessionOwnerSource
 	panes    OwnerSource // every confirmed live pane of a session id: the pane-identity check
 	keys     PaneKeySender
+	// foreground: whether the process is in its terminal's foreground (inForeground); asked before blind typing only.
+	foreground func(ctx context.Context, pid int) (bool, error)
 }
 
 // typedTuning: zero values are the spec's; tests shorten them.
@@ -114,7 +116,7 @@ func (m *Module) typedDeps() *typedDeps {
 	if m.core == nil || m.core.Registry == nil {
 		return nil
 	}
-	d := &typedDeps{}
+	d := &typedDeps{foreground: inForeground}
 	var ok bool
 	if svc, found := m.core.Registry.Get(promptq.Key); found {
 		d.q, ok = svc.(TypedQueue)
