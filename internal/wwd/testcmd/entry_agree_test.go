@@ -68,6 +68,12 @@ func TestTheEntryAndPdxTestAgreeOnWhatIsQueued(t *testing.T) {
 		if code != ExitOK || (api.submitted > 0) != c.queued || slices.Contains(g.last.Env, "FAKE_TOKEN="+fakeValue) == c.queued {
 			t.Errorf("%s: exit %d, submitted %d, but the entry said queued=%v", c.name, code, api.submitted, r.Queued)
 		}
+		// --detach is for a job of the queue: only a call that runs here is refused
+		api = &fakeAPI{}
+		code, _, _ = run(t, Options{Args: args(t, append([]string{"--detach", r.Task}, r.Args...)...), API: api, Gate: &fakeGate{}, Dir: c.dir, Env: fakeEnv()})
+		if (code == ExitOK && api.submitted == 1) != c.queued {
+			t.Errorf("%s, detached: exit %d, submitted %d, but the entry said queued=%v", c.name, code, api.submitted, r.Queued)
+		}
 	}
 }
 
